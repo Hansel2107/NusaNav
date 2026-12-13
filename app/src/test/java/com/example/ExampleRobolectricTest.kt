@@ -1,0 +1,236 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AppLanguage
+import com.example.data.GeoPoint
+import com.example.data.ParkingDifficulty
+import com.example.data.PoiItem
+import com.example.data.local.LocalPoiRepository
+import com.example.data.remote.NusaNetworkRepository
+import com.example.ui.i18n.nusaStringsFor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    @Test
+    fun `read app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("NusaNav", appName)
+    }
+
+    @Test
+    fun `parse coordinate queries accurately`() {
+        val parsed = NusaNetworkRepository.parseCoordinatesOrNull("-6.175392, 106.827153")
+        assertNotNull(parsed)
+        assertEquals(-6.175392, parsed!!.latitude, 0.0001)
+        assertEquals(106.827153, parsed.longitude, 0.0001)
+
+        assertNull(NusaNetworkRepository.parseCoordinatesOrNull("Monas Jakarta"))
+        assertNull(NusaNetworkRepository.parseCoordinatesOrNull("120.0, 200.0"))
+    }
+
+    @Test
+    fun `translate OSRM maneuver into Indonesian and international voice instructions`() {
+        val turnLeft = NusaNetworkRepository.translateOsmManeuverToIndonesian(
+            type = "turn",
+            modifier = "left",
+            roadName = "Jl. M.H. Thamrin",
+            exit = null,
+        )
+        assertEquals("Belok kiri ke Jl. M.H. Thamrin", turnLeft)
+
+        val roundabout = NusaNetworkRepository.translateOsmManeuverToIndonesian(
+            type = "roundabout",
+            modifier = "",
+            roadName = "Jl. Sudirman",
+            exit = 2,
+        )
+        assertEquals("Di bundaran, ambil jalur keluar ke-2 ke Jl. Sudirman", roundabout)
+
+        val arrive = NusaNetworkRepository.translateOsmManeuverToIndonesian(
+            type = "arrive",
+            modifier = "",
+            roadName = "",
+            exit = null,
+        )
+        assertEquals("Anda telah tiba di tujuan", arrive)
+
+        val enRight = NusaNetworkRepository.translateOsmManeuver(
+            type = "turn",
+            modifier = "right",
+            roadName = "5th Ave",
+            exit = null,
+            language = AppLanguage.EN,
+        )
+        assertEquals("Turn right onto 5th Ave", enRight)
+
+        val jaArrive = NusaNetworkRepository.translateOsmManeuver(
+            type = "arrive",
+            modifier = "",
+            roadName = "",
+            exit = null,
+            language = AppLanguage.JA,
+        )
+        assertEquals("目的地に到着しました", jaArrive)
+
+        val arLeft = NusaNetworkRepository.translateOsmManeuver(
+            type = "turn",
+            modifier = "left",
+            roadName = "King Fahd Rd",
+            exit = null,
+            language = AppLanguage.AR,
+        )
+        assertTrue(arLeft.contains("King Fahd Rd"))
+    }
+
+    @Test
+    fun `all supported languages have populated UI string catalogs`() {
+        AppLanguage.entries.forEach { lang ->
+            val strings = nusaStringsFor(lang)
+            assertTrue(strings.navMap.isNotBlank())
+            assertTrue(strings.settingsTitle.isNotBlank())
+            assertTrue(strings.searchHint.isNotBlank())
+            assertTrue(strings.searchActionCd.isNotBlank())
+            assertTrue(strings.searchNotFoundFmt.isNotBlank())
+            assertTrue(strings.searchOfflineFmt.isNotBlank())
+            assertTrue(strings.searchNetworkErrorMsg.isNotBlank())
+            assertTrue(strings.startNavigationBtn.isNotBlank())
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = NusaNetworkRepository(context)
+        assertNotNull(repo.hasInternetConnection())
+        assertTrue(AppLanguage.AR.isRtl)
+        val validPhotonLangs = setOf("default", "en", "de", "fr", "it")
+        AppLanguage.entries.forEach { lang ->
+            assertTrue(lang.photonLang in validPhotonLangs)
+        }
+    }
+
+    @Test
+    fun `search query expansion and local POI matching find Binus Anggrek`() {
+        val variants = NusaNetworkRepository.expandIndonesianSearchQueries("binus anggrek")
+        assertTrue(variants.any { it.contains("Bina Nusantara", ignoreCase = true) })
+
+        val samplePois = listOf(
+            PoiItem(
+                id = "seed_monas",
+                name = "Monumen Nasional (Monas)",
+                category = "Wisata & Landmark",
+                address = "Gambir, Jakarta Pusat",
+                latitude = -6.175392,
+                longitude = 106.827153,
+                openingHours = "08:00 - 22:00",
+                phone = "-",
+                parkingDifficulty = ParkingDifficulty.SEDANG,
+                parkingNote = "",
+            ),
+            PoiItem(
+                id = "seed_binus_anggrek",
+                name = "BINUS University - Kampus Anggrek",
+                category = "Universitas & Kampus",
+                address = "Jl. Kebon Jeruk Raya No.27, Kemanggisan, Jakarta Barat",
+                latitude = -6.201880,
+                longitude = 106.781520,
+                openingHours = "07:00 - 21:00",
+                phone = "(021) 5345830",
+                parkingDifficulty = ParkingDifficulty.PADAT,
+                parkingNote = "",
+            ),
+        )
+        val matches = NusaNetworkRepository.matchLocalPois("binus anggrek", samplePois)
+        assertEquals(1, matches.size)
+        assertTrue(matches.first().title.contains("BINUS", ignoreCase = true))
+        assertEquals(-6.201880, matches.first().latitude, 0.001)
+    }
+
+    @Test
+    fun `bearing degrees returns 180 when heading due south`() {
+        val north = GeoPoint(-6.175392, 106.827153)
+        val dueSouth = GeoPoint(-6.215392, 106.827153)
+        val bearing = NusaNetworkRepository.bearingDegrees(north, dueSouth)
+        assertEquals(180f, bearing, 0.5f)
+    }
+
+    @Test
+    fun `haversine distance and parking prediction behave reasonably`() {
+        val monas = GeoPoint(-6.175392, 106.827153)
+        val bundaranHi = GeoPoint(-6.194957, 106.823057)
+        val meters = NusaNetworkRepository.haversineMeters(monas, bundaranHi)
+        assertTrue(meters in 2000.0..2500.0)
+
+        val predicted = LocalPoiRepository.predictParkingDifficulty("SPBU", ParkingDifficulty.MUDAH.name)
+        assertNotNull(predicted)
+    }
+
+    @Test
+    fun `realistic ETA differs properly across vehicle modes even with identical OSRM duration`() {
+        val distanceMeters = 22_500.0
+        val osrmCarFreeFlowSec = 1_380.0
+        val steps = 18
+
+        val motorSec = NusaNetworkRepository.estimateRealisticTravelSeconds(
+            distanceMeters = distanceMeters,
+            osrmDurationSeconds = osrmCarFreeFlowSec,
+            stepCount = steps,
+            vehicleMode = com.example.data.VehicleMode.MOTOR,
+            widthFilter = com.example.data.RoadWidthFilter.SEMUA,
+            hazardsOnRoute = 0,
+            avoidTolls = false,
+            localHour24 = 12,
+        )
+        val carSec = NusaNetworkRepository.estimateRealisticTravelSeconds(
+            distanceMeters = distanceMeters,
+            osrmDurationSeconds = osrmCarFreeFlowSec,
+            stepCount = steps,
+            vehicleMode = com.example.data.VehicleMode.MOBIL,
+            widthFilter = com.example.data.RoadWidthFilter.SEMUA,
+            hazardsOnRoute = 0,
+            avoidTolls = false,
+            localHour24 = 12,
+        )
+        val transitSec = NusaNetworkRepository.estimateRealisticTravelSeconds(
+            distanceMeters = distanceMeters,
+            osrmDurationSeconds = osrmCarFreeFlowSec,
+            stepCount = steps,
+            vehicleMode = com.example.data.VehicleMode.TRANSIT,
+            widthFilter = com.example.data.RoadWidthFilter.SEMUA,
+            hazardsOnRoute = 0,
+            avoidTolls = false,
+            localHour24 = 12,
+        )
+        val walkSec = NusaNetworkRepository.estimateRealisticTravelSeconds(
+            distanceMeters = distanceMeters,
+            osrmDurationSeconds = osrmCarFreeFlowSec,
+            stepCount = steps,
+            vehicleMode = com.example.data.VehicleMode.JALAN_KAKI,
+            widthFilter = com.example.data.RoadWidthFilter.SEMUA,
+            hazardsOnRoute = 0,
+            avoidTolls = false,
+            localHour24 = 12,
+        )
+
+        assertTrue(motorSec < carSec)
+        assertTrue(carSec < transitSec)
+        assertTrue(transitSec < walkSec)
+        assertTrue("Expected walking > 4 hours for 22.5km", walkSec > 14_400.0)
+        assertTrue("Expected car >= 35 min in urban corridor", carSec >= 2_100.0)
+
+        val idStrings = nusaStringsFor(AppLanguage.ID)
+        assertEquals("45 menit", idStrings.formatEtaDuration(45 * 60.0))
+        assertEquals("1 jam 15 mnt", idStrings.formatEtaDuration(75 * 60.0))
+
+        val enStrings = nusaStringsFor(AppLanguage.EN)
+        assertEquals("2 hr", enStrings.formatEtaDuration(120 * 60.0))
+    }
+}

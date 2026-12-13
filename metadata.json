@@ -1,0 +1,6 @@
+{
+  "name": "NusaNav",
+  "description": "Aplikasi navigasi dan peta vektor pintar Nusantara dengan rute ramah lingkungan (AQI/PM2.5), deteksi lebar jalan, laporan hambatan komunitas, peta offline, prediksi parkir, dan panduan AR indoor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

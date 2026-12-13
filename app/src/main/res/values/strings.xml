@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">NusaNav</string>
+    <string name="nav_peta">Peta</string>
+    <string name="nav_poi">Direktori</string>
+    <string name="nav_ar">AR Indoor</string>
+    <string name="nav_komunitas">Komunitas</string>
+    <string name="nav_pengaturan">Setelan</string>
+
+    <string name="auth_title">Selamat Datang di NusaNav</string>
+    <string name="auth_subtitle">Peta vektor pintar Nusantara dengan rute ramah udara, filter lebar jalan, laporan hambatan warga, peta offline, dan panduan AR indoor.</string>
+    <string name="auth_google_button">Masuk dengan Google</string>
+    <string name="auth_sign_out">Keluar</string>
+
+    <string name="search_hint">Cari alamat, tempat, atau koordinat (-6.2, 106.8)...</string>
+    <string name="layer_vector">Vektor</string>
+    <string name="layer_satellite">Satelit</string>
+    <string name="layer_terrain">Topografi</string>
+    <string name="layer_dark">Malam</string>
+
+    <string name="mode_car">Mobil</string>
+    <string name="mode_moto">Motor</string>
+    <string name="mode_walk">Jalan</string>
+    <string name="mode_transit">Transit</string>
+
+    <string name="cd_hero_banner">Ilustrasi kepulauan Nusantara di waktu matahari terbit</string>
+    <string name="cd_compass_art">Ilustrasi navigasi kartografi Nusantara</string>
+</resources>

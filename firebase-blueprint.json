@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User navigation profile and synced vehicle preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown in profile." },
+        "vehicleMode": { "type": "string", "enum": ["MOBIL", "MOTOR", "JALAN_KAKI", "TRANSIT"] },
+        "roadWidthFilter": { "type": "string", "enum": ["SEMUA", "RODA_DUA_GANG", "SUV_LEBAR"] },
+        "ecoRouting": { "type": "boolean", "description": "Prefer lower PM2.5/AQI exposure routes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "displayName", "vehicleMode", "roadWidthFilter", "ecoRouting", "createdAt", "updatedAt"]
+    },
+    "ParkingSpot": {
+      "title": "ParkingSpot",
+      "description": "Saved vehicle parking location with floor/pillar note and optional local photo reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "floorLabel": { "type": "string" },
+        "note": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "floorLabel", "latitude", "longitude", "createdAt", "updatedAt"]
+    },
+    "SavedPlace": {
+      "title": "SavedPlace",
+      "description": "User-bookmarked destination or pinned coordinate.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "category": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "address", "category", "latitude", "longitude", "createdAt", "updatedAt"]
+    },
+    "RoadHazard": {
+      "title": "RoadHazard",
+      "description": "Community-reported dynamic road hazard (flood, street market, damaged road, heavy congestion).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reporterAlias": { "type": "string" },
+        "hazardType": { "type": "string", "enum": ["BANJIR_ROB", "HAJATAN_PASAR", "JALAN_RUSAK", "MACET_PADAT"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "roadScope": { "type": "string", "enum": ["SEMUA", "RODA_DUA", "MOBIL_SUV"] },
+        "severity": { "type": "integer" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reporterAlias", "hazardType", "title", "description", "roadScope", "severity", "latitude", "longitude", "status", "createdAt", "updatedAt"]
+    },
+    "PoiReview": {
+      "title": "PoiReview",
+      "description": "User review and parking difficulty report for a point of interest.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "poiKey": { "type": "string" },
+        "poiName": { "type": "string" },
+        "authorAlias": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "parkingDifficulty": { "type": "string", "enum": ["MUDAH", "SEDANG", "PADAT"] },
+        "status": { "type": "string", "enum": ["PUBLISHED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "poiKey", "poiName", "authorAlias", "rating", "comment", "parkingDifficulty", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user navigation profile."
+    },
+    "/users/{userId}/parking_spots/{spotId}": {
+      "schema": { "$ref": "#/entities/ParkingSpot" },
+      "description": "User-saved vehicle parking spots."
+    },
+    "/users/{userId}/saved_places/{placeId}": {
+      "schema": { "$ref": "#/entities/SavedPlace" },
+      "description": "User-saved favorite places."
+    },
+    "/road_hazards/{hazardId}": {
+      "schema": { "$ref": "#/entities/RoadHazard" },
+      "description": "Active community road hazard reports."
+    },
+    "/poi_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PoiReview" },
+      "description": "Published community reviews and parking estimates for POIs."
+    }
+  }
+}
