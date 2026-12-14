@@ -181,7 +181,9 @@ private fun NusaNavRoot(
     val appContext = context.applicationContext
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val viewModel: NusaNavViewModel = viewModel(

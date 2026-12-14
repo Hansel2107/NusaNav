@@ -110,11 +110,15 @@ fun GoogleSignInButton(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
     var isLoading by remember { mutableStateOf(false) }
 
     Button(
         onClick = {
+            if (credentialManager == null) {
+                onAuthError("Credential Manager tidak didukung di perangkat ini")
+                return@Button
+            }
             isLoading = true
             onGoogleSignInClicked(
                 context = context,
@@ -161,12 +165,16 @@ fun GoogleSignInButton(
 
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
 ) {
+    if (credentialManager == null) {
+        onAuthError("Credential Manager tidak didukung di perangkat ini")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Konteks Activity tidak tersedia untuk Google Sign-In")
         return
@@ -205,14 +213,14 @@ fun onGoogleSignInClicked(
 }
 
 fun signOut(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {},
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("Auth", "Gagal membersihkan state kredensial: ${e.message}")
             } finally {
