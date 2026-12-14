@@ -22,8 +22,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddAlert
+import androidx.compose.material.icons.filled.CarCrash
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flood
+import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Traffic
@@ -457,6 +459,8 @@ private fun HazardCard(
         HazardType.HAJATAN_PASAR -> Icons.Filled.Storefront
         HazardType.JALAN_RUSAK -> Icons.Filled.ReportProblem
         HazardType.MACET_PADAT -> Icons.Filled.Traffic
+        HazardType.KECELAKAAN -> Icons.Filled.CarCrash
+        HazardType.PENUTUPAN_RAZIA -> Icons.Filled.LocalPolice
     }
 
     Surface(
@@ -556,30 +560,19 @@ private fun ReportHazardSheetContent(
             color = MaterialTheme.colorScheme.primary,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HazardType.entries.take(2).forEach { t ->
-                FilterChip(
-                    selected = selectedType == t,
-                    onClick = { selectedType = t },
-                    label = { Text(s.hazardLabel(t)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HazardType.entries.drop(2).forEach { t ->
-                FilterChip(
-                    selected = selectedType == t,
-                    onClick = { selectedType = t },
-                    label = { Text(s.hazardLabel(t)) },
-                    modifier = Modifier.weight(1f),
-                )
+        HazardType.entries.chunked(2).forEach { rowTypes ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowTypes.forEach { t ->
+                    FilterChip(
+                        selected = selectedType == t,
+                        onClick = { selectedType = t },
+                        label = { Text(s.hazardLabel(t), maxLines = 1) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 

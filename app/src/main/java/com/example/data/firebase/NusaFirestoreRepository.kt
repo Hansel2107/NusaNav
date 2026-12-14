@@ -10,6 +10,7 @@ import com.example.data.RoadHazardDoc
 import com.example.data.RoadScope
 import com.example.data.RoadWidthFilter
 import com.example.data.SavedPlaceDoc
+import com.example.data.TrafficReportDoc
 import com.example.data.VehicleMode
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -155,6 +156,93 @@ class NusaFirestoreRepository(
             requireUserId()
             require(hazardId.isNotBlank())
             db.collection("road_hazards").document(hazardId).update(
+                mapOf(
+                    "status" to "RESOLVED",
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeActiveTrafficReports(): Flow<List<TrafficReportDoc>> = flow {
+        val uid = requireUserId()
+        val path = "traffic_reports"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("status", "ACTIVE")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(TrafficReportDoc::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                },
+        )
+    }
+
+    suspend fun reportTrafficIncident(
+        reporterAlias: String,
+        reportType: HazardType,
+        title: String,
+        description: String,
+        latitude: Double,
+        longitude: Double,
+    ): Result<Unit> {
+        var docPath = "traffic_reports"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(100)
+            require(cleanTitle.length >= 2) { "Judul laporan minimal 2 karakter." }
+            val cleanDesc = description.trim().take(300)
+            val cleanAlias = reporterAlias.trim().take(50).ifBlank { "Warga NusaNav" }
+
+            val docRef = db.collection("traffic_reports").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "reporterAlias" to cleanAlias,
+                    "reportType" to reportType.name,
+                    "title" to cleanTitle,
+                    "description" to cleanDesc,
+                    "latitude" to latitude.coerceIn(-90.0, 90.0),
+                    "longitude" to longitude.coerceIn(-180.0, 180.0),
+                    "status" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveTrafficReport(reportId: String): Result<Unit> {
+        val cleanId = reportId.removePrefix("tr_")
+        val docPath = "traffic_reports/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank())
+            db.collection("traffic_reports").document(cleanId).update(
                 mapOf(
                     "status" to "RESOLVED",
                     "updatedAt" to FieldValue.serverTimestamp(),

@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,13 +25,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -40,21 +39,40 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.RoundaboutRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Straight
+import androidx.compose.material.icons.filled.TurnLeft
+import androidx.compose.material.icons.filled.TurnRight
+import androidx.compose.material.icons.filled.TurnSharpLeft
+import androidx.compose.material.icons.filled.TurnSharpRight
+import androidx.compose.material.icons.filled.TurnSlightLeft
+import androidx.compose.material.icons.filled.TurnSlightRight
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.UTurnLeft
+import androidx.compose.material.icons.filled.Atm
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -66,10 +84,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -88,12 +104,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -101,13 +118,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.data.DistanceUnit
 import com.example.data.GeoPoint
 import com.example.data.HazardType
 import com.example.data.MapVisualMode
 import com.example.data.NusaPreferences
-import com.example.data.NusantaraPresets
 import com.example.data.OfflineRegionSummary
 import com.example.data.RoadHazardDoc
 import com.example.data.RoadScope
@@ -122,15 +137,27 @@ import com.example.ui.components.NusaMapStyles
 import com.example.ui.components.NusaMapView
 import com.example.ui.components.OfflineMapHelper
 import com.example.ui.i18n.LocalNusaStrings
+import com.example.ui.i18n.NusaStrings
 import com.example.ui.theme.LocalNusaNavColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
-private val quickMapCategoryKeys = listOf(
-    "SPBU",
-    "Rumah Sakit",
-    "Restoran",
-    "Parkir",
-    "Stasiun",
+private data class QuickCategoryItem(
+    val key: String,
+    val icon: ImageVector,
+    val labelProvider: (NusaStrings) -> String,
+)
+
+private val quickMapCategories = listOf(
+    QuickCategoryItem("SPBU", Icons.Filled.LocalGasStation) { it.catFuel },
+    QuickCategoryItem("Minimarket", Icons.Filled.ShoppingBag) { it.catMinimarket },
+    QuickCategoryItem("Kopi & Resto", Icons.Filled.Restaurant) { it.catCoffeeFood },
+    QuickCategoryItem("ATM", Icons.Filled.Atm) { it.catAtm },
+    QuickCategoryItem("Masjid", Icons.Filled.Mosque) { it.catMosque },
+    QuickCategoryItem("Rumah Sakit", Icons.Filled.LocalHospital) { it.catHospital },
+    QuickCategoryItem("Bengkel", Icons.Filled.Build) { it.catWorkshop },
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,14 +165,20 @@ private val quickMapCategoryKeys = listOf(
 fun MapExplorerScreen(
     uiState: NusaNavUiState,
     preferences: NusaPreferences,
+    searchHistory: List<SearchSuggestion> = emptyList(),
     hazardsState: UiState<List<RoadHazardDoc>>,
     offlineHelper: OfflineMapHelper,
     onSearchQueryChange: (String) -> Unit,
     onSubmitSearch: () -> Unit = {},
     onClearSearch: () -> Unit,
+    onClearSearchHistory: () -> Unit = {},
     onSelectSuggestion: (SearchSuggestion) -> Unit,
+    onSelectSearchPin: (SearchSuggestion) -> Unit = onSelectSuggestion,
+    onSearchCategory: (String) -> Unit = {},
+    onSearchThisArea: () -> Unit = {},
     onMapCenterChanged: (GeoPoint) -> Unit,
     onUserGestureMove: () -> Unit = {},
+    onRecenterNavCamera: () -> Unit = {},
     onMapLongClick: (GeoPoint) -> Unit,
     onDismissReversePin: () -> Unit,
     onRouteToPoint: (String, String, GeoPoint) -> Unit,
@@ -164,8 +197,10 @@ fun MapExplorerScreen(
     onSetVoiceGuidance: (Boolean) -> Unit,
     onLocationPermissionResult: (Boolean) -> Unit,
     onCenterOnUserLocation: () -> Unit,
-    onRefreshCategoryToDirectory: (String) -> Unit,
     onQuickReportHazard: (HazardType, String, String, RoadScope, Int, GeoPoint) -> Unit,
+    onQuickTrafficReport: (HazardType, GeoPoint) -> Unit = { type, pt ->
+        onQuickReportHazard(type, type.label, "NusaNav Waze Report", RoadScope.SEMUA, 2, pt)
+    },
     onUpdateOfflineRegions: (List<OfflineRegionSummary>) -> Unit,
     onUpdateOfflineProgress: (String?, Int?) -> Unit,
     onFocusCamera: (GeoPoint, Double) -> Unit,
@@ -186,9 +221,11 @@ fun MapExplorerScreen(
 
     var showLayersSheet by remember { mutableStateOf(false) }
     var showOfflineSheet by remember { mutableStateOf(false) }
+    var showWazeQuickReportSheet by remember { mutableStateOf(false) }
     var quickHazardPoint by remember { mutableStateOf<GeoPoint?>(null) }
     var mapBearing by remember { mutableFloatStateOf(0f) }
     var resetNorthNonce by remember { mutableIntStateOf(0) }
+    var isSearchFocused by remember { mutableStateOf(false) }
 
     val normalizedBearing = ((mapBearing % 360f) + 360f) % 360f
     val isMapRotated = normalizedBearing > 1.5f && normalizedBearing < 358.5f
@@ -216,7 +253,7 @@ fun MapExplorerScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Full-screen Interactive MapLibre GL Map
+        // 1. Full-screen Interactive MapLibre GL Map (multi-route + multi-pin + Waze hazards)
         NusaMapView(
             initialCenter = uiState.userGpsLocation ?: uiState.mapCenter,
             visualMode = preferences.mapVisualMode,
@@ -224,8 +261,12 @@ fun MapExplorerScreen(
             tilt3dEnabled = preferences.tilt3dEnabled,
             northUpLockEnabled = preferences.northUpLockEnabled,
             showTrafficOverlay = preferences.showTrafficOverlay,
+            allRoutes = uiState.routes,
+            selectedRouteIndex = uiState.selectedRouteIndex,
             activeRoute = activeRoute,
             hazards = if (preferences.hazardAlertsEnabled) activeHazards else emptyList(),
+            searchPins = uiState.searchPinResults,
+            selectedSearchPlace = uiState.selectedSearchPlace,
             userLocation = displayedUserLocation,
             userBearing = uiState.userBearingDegrees,
             isNavigating = uiState.isNavigating,
@@ -233,7 +274,13 @@ fun MapExplorerScreen(
             vehicleMode = preferences.vehicleMode,
             destinationPin = destinationPin,
             cameraCommand = uiState.cameraCommand,
+            boundsFitCommand = uiState.boundsFitCommand,
             resetNorthNonce = resetNorthNonce,
+            onSelectSearchPin = { pin ->
+                focusManager.clearFocus()
+                onSelectSearchPin(pin)
+            },
+            onSelectRouteIndex = onSelectRouteIndex,
             onBearingChanged = { mapBearing = it },
             onCenterChanged = onMapCenterChanged,
             onUserGestureMove = onUserGestureMove,
@@ -241,7 +288,7 @@ fun MapExplorerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. Top Overlay: Turn-by-Turn HUD or Smart Search Bar
+        // 2. Top Overlay: Turn-by-Turn HUD or Smart Search Bar + History + 7 Category Chips
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -319,6 +366,7 @@ fun MapExplorerScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .onFocusChanged { isSearchFocused = it.isFocused }
                                 .testTag("map_search_input"),
                         )
                         if (uiState.isSearching) {
@@ -330,7 +378,10 @@ fun MapExplorerScreen(
                             )
                         } else if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(
-                                onClick = onClearSearch,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onClearSearch()
+                                },
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = s.clearSearchCd)
@@ -351,60 +402,29 @@ fun MapExplorerScreen(
                     }
                 }
 
-                // Autocomplete Suggestions
+                // Live 400ms Autocomplete Dropdown OR Recent Search History
                 if (uiState.searchSuggestions.isNotEmpty()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                    ) {
-                        LazyColumn {
-                            items(uiState.searchSuggestions, key = { it.id }) { suggestion ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            focusManager.clearFocus()
-                                            onSelectSuggestion(suggestion)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Place,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = suggestion.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = suggestion.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Text(
-                                        text = suggestion.category,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                        }
-                    }
+                    SearchDropdownCard(
+                        items = uiState.searchSuggestions,
+                        distanceUnit = preferences.distanceUnit,
+                        isHistory = false,
+                        onClearHistory = {},
+                        onSelect = { item ->
+                            focusManager.clearFocus()
+                            onSelectSuggestion(item)
+                        },
+                    )
+                } else if (isSearchFocused && uiState.searchQuery.isBlank() && searchHistory.isNotEmpty()) {
+                    SearchDropdownCard(
+                        items = searchHistory,
+                        distanceUnit = preferences.distanceUnit,
+                        isHistory = true,
+                        onClearHistory = onClearSearchHistory,
+                        onSelect = { item ->
+                            focusManager.clearFocus()
+                            onSelectSuggestion(item)
+                        },
+                    )
                 } else {
                     if (uiState.searchCompletedEmpty && !uiState.isSearching && uiState.searchQuery.trim().length >= 2) {
                         Surface(
@@ -424,29 +444,88 @@ fun MapExplorerScreen(
                             )
                         }
                     }
-                    // Quick Category Chips + Long-press Tip
+
+                    // 7 Instant 1-Click Category Chips
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        quickMapCategoryKeys.forEach { key ->
-                            val label = if (key == "Restoran") s.catFood else s.poiCategoryLabel(key)
+                        quickMapCategories.forEach { cat ->
+                            val selected = uiState.activeSearchQuery.equals(cat.key, ignoreCase = true)
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
                                 shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .clickable { onRefreshCategoryToDirectory(key) },
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        onSearchCategory(cat.key)
+                                    }
+                                    .testTag("quick_cat_${cat.key.lowercase().replace(" ", "_")}"),
                             ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = cat.icon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = cat.labelProvider(s),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Floating "Cari di area ini" pill when panned during an active search
+                    AnimatedVisibility(
+                        visible = uiState.showSearchThisArea && !uiState.isSearching,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onSearchThisArea() }
+                                .testTag("search_this_area_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                                 Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    text = s.searchThisAreaBtn,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                 )
                             }
                         }
@@ -455,7 +534,7 @@ fun MapExplorerScreen(
             }
         }
 
-        // 3. Right Floating Controls (Layers, Offline Maps, My GPS)
+        // 3. Right Floating Controls (Layers, Offline Maps, My GPS, North Reset below My Location)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -510,7 +589,6 @@ fun MapExplorerScreen(
                 Icon(Icons.Filled.MyLocation, contentDescription = s.myLocationCd)
             }
 
-            // North / Compass Reset Button directly below My Location FAB when map is rotated
             AnimatedVisibility(
                 visible = isMapRotated,
                 enter = fadeIn(),
@@ -534,14 +612,9 @@ fun MapExplorerScreen(
             }
         }
 
-        // Live GPS Speedometer Pill (Google Maps / Waze style)
-        if (preferences.showSpeedometer && (uiState.isNavigating || uiState.currentSpeedKmh != null)) {
-            val rawKmh = uiState.currentSpeedKmh ?: 0f
-            val speedDisplay = if (preferences.distanceUnit == DistanceUnit.MIL) {
-                (rawKmh * 0.621371f).roundToInt()
-            } else {
-                rawKmh.roundToInt()
-            }
+        // Speedometer pill when cruising freely (integrated into ActiveNavFooterCard during active turn-by-turn)
+        if (!uiState.isNavigating && preferences.showSpeedometer && uiState.currentSpeedKmh != null) {
+            val speedDisplay = convertSpeed(uiState.currentSpeedKmh, preferences.distanceUnit)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -571,7 +644,7 @@ fun MapExplorerScreen(
             }
         }
 
-        // 4. Bottom Overlays: Active Nav Summary, Route Planner, or Reverse-Geocode Pin
+        // 4. Bottom Overlays: Re-center & Waze Quick Report Row + Active Nav / Route Planner / Multi-Pin Carousel / Reverse Pin
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -580,10 +653,82 @@ fun MapExplorerScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (uiState.isNavigating && !uiState.isFollowingCamera) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onRecenterNavCamera() }
+                            .testTag("recenter_nav_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GpsFixed,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = s.recenterBtn,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                // Floating Waze-style Quick Hazard Report Pill
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFFEA580C),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showWazeQuickReportSheet = true }
+                        .testTag("waze_quick_report_fab"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ReportProblem,
+                            contentDescription = s.quickReportBtn,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = s.quickReportBtn,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
             if (uiState.isNavigating && activeRoute != null) {
                 ActiveNavFooterCard(
                     route = activeRoute,
                     destinationName = uiState.destination?.title ?: s.destinationFallback,
+                    speedKmh = uiState.currentSpeedKmh,
+                    showSpeedometer = preferences.showSpeedometer,
                     distanceUnit = preferences.distanceUnit,
                     onStop = onStopNavigation,
                 )
@@ -624,6 +769,14 @@ fun MapExplorerScreen(
                     onStartNavigation = onStartNavigation,
                     onClearRoute = onClearRoute,
                 )
+            } else if (uiState.searchPinResults.isNotEmpty()) {
+                MultiPinResultsCarousel(
+                    pins = uiState.searchPinResults,
+                    selectedPin = uiState.selectedSearchPlace,
+                    distanceUnit = preferences.distanceUnit,
+                    onSelectPin = onSelectSearchPin,
+                    onClear = onClearSearch,
+                )
             } else {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -642,84 +795,16 @@ fun MapExplorerScreen(
         }
     }
 
-    // Map Layers & Mode Sheet
     if (showLayersSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showLayersSheet = false },
-            sheetState = sheetState,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(s.mapLayersTitle, style = MaterialTheme.typography.headlineSmall)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MapVisualMode.entries.forEach { mode ->
-                        val selected = preferences.mapVisualMode == mode
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { onSetVisualMode(mode) }
-                                .minimumInteractiveComponentSize(),
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
-                            ) {
-                                Text(
-                                    text = s.visualModeLabel(mode),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(s.tilt3dTitle, style = MaterialTheme.typography.bodyMedium)
-                        Text(s.tilt3dSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = preferences.tilt3dEnabled, onCheckedChange = onSetTilt3d)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(s.trafficOverlayTitle, style = MaterialTheme.typography.bodyMedium)
-                        Text(s.trafficOverlaySubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = preferences.showTrafficOverlay, onCheckedChange = onSetTrafficOverlay)
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
+        MapLayersModalSheet(
+            preferences = preferences,
+            onSetVisualMode = onSetVisualMode,
+            onSetTilt3d = onSetTilt3d,
+            onSetTrafficOverlay = onSetTrafficOverlay,
+            onDismiss = { showLayersSheet = false },
+        )
     }
 
-    // Offline Map Manager Sheet
     if (showOfflineSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -744,67 +829,241 @@ fun MapExplorerScreen(
         }
     }
 
-    // Quick Hazard Report from Map Long-Click Pin
+    if (showWazeQuickReportSheet) {
+        val reportPoint = uiState.userGpsLocation ?: uiState.mapCenter
+        WazeQuickReportSheet(
+            targetPoint = reportPoint,
+            onSubmitType = { type -> onQuickTrafficReport(type, reportPoint) },
+            onDismiss = { showWazeQuickReportSheet = false },
+        )
+    }
+
     if (quickHazardPoint != null) {
         val point = quickHazardPoint!!
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { quickHazardPoint = null },
-            sheetState = sheetState,
-        ) {
-            var selectedType by remember { mutableStateOf(HazardType.BANJIR_ROB) }
-            var title by remember { mutableStateOf("") }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(s.quickHazardTitle, style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = "%.5f, %.5f".format(point.latitude, point.longitude),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        CustomPinHazardModalSheet(
+            point = point,
+            onSubmit = { type, title, desc, scope, sev, pt ->
+                onQuickReportHazard(type, title, desc, scope, sev, pt)
+                onDismissReversePin()
+            },
+            onDismiss = { quickHazardPoint = null },
+        )
+    }
+}
+
+@Composable
+private fun SearchDropdownCard(
+    items: List<SearchSuggestion>,
+    distanceUnit: DistanceUnit,
+    isHistory: Boolean,
+    onClearHistory: () -> Unit,
+    onSelect: (SearchSuggestion) -> Unit,
+) {
+    val s = LocalNusaStrings.current
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 280.dp),
+    ) {
+        Column {
+            if (isHistory) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HazardType.entries.forEach { t ->
-                        FilterChip(
-                            selected = selectedType == t,
-                            onClick = { selectedType = t },
-                            label = { Text(s.hazardLabel(t)) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { if (it.length <= 100) title = it },
-                    label = { Text(s.quickHazardInputLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        onQuickReportHazard(
-                            selectedType,
-                            title.trim().ifBlank { s.hazardLabel(selectedType) },
-                            s.quickHazardMapSource,
-                            RoadScope.SEMUA,
-                            2,
-                            point,
-                        )
-                        quickHazardPoint = null
-                        onDismissReversePin()
-                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(s.sendToCommunityMapBtn)
+                    Text(
+                        text = s.recentSearchesTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onClearHistory) {
+                        Text(s.clearHistoryBtn, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            LazyColumn {
+                items(items, key = { "${if (isHistory) "hist" else "sug"}_${it.id}" }) { suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(suggestion) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (isHistory) Icons.Filled.History else Icons.Filled.Place,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = suggestion.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = suggestion.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            suggestion.distanceMeters?.let { dist ->
+                                Text(
+                                    text = formatDistanceMeters(dist, distanceUnit),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = suggestion.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiPinResultsCarousel(
+    pins: List<SearchSuggestion>,
+    selectedPin: SearchSuggestion?,
+    distanceUnit: DistanceUnit,
+    onSelectPin: (SearchSuggestion) -> Unit,
+    onClear: () -> Unit,
+) {
+    val s = LocalNusaStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${s.foundPinsCountFmt.format(pins.size)} · ${s.tapPinHint}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = s.clearSearchCd, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("multi_pin_carousel"),
+        ) {
+            items(pins, key = { it.id }) { pin ->
+                val isSelected = pin.id == selectedPin?.id
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    border = BorderStroke(
+                        if (isSelected) 2.dp else 1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .width(235.dp)
+                        .clip(MaterialTheme.shapes.large)
+                        .clickable { onSelectPin(pin) },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = pin.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            pin.distanceMeters?.let { dist ->
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = formatDistanceMeters(dist, distanceUnit),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Text(
+                            text = pin.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = pin.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Directions,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = s.routeBtn,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -824,6 +1083,10 @@ private fun ActiveTurnByTurnBanner(
 ) {
     val step = route.steps.getOrNull(stepIndex)
     val s = LocalNusaStrings.current
+    val arrowIcon = maneuverIcon(
+        type = step?.maneuverType.orEmpty(),
+        modifier = step?.maneuverModifier.orEmpty(),
+    )
     Surface(
         shape = MaterialTheme.shapes.large,
         color = Color(0xFF0A2A3B),
@@ -848,22 +1111,23 @@ private fun ActiveTurnByTurnBanner(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = MaterialTheme.shapes.small,
+                        shape = MaterialTheme.shapes.medium,
                         color = Color(0xFF10B981),
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(50.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Filled.Navigation,
+                                imageVector = arrowIcon,
                                 contentDescription = null,
                                 tint = Color.White,
+                                modifier = Modifier.size(30.dp),
                             )
                         }
                     }
                     Column {
                         Text(
                             text = formatDistanceMeters(distanceToNextMeters, distanceUnit),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             color = Color(0xFF6EE7B7),
                             fontWeight = FontWeight.Bold,
                         )
@@ -871,12 +1135,16 @@ private fun ActiveTurnByTurnBanner(
                             text = step?.instructionId ?: s.followActiveRouteFallback,
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         if (!step?.roadName.isNullOrBlank()) {
                             Text(
                                 text = step?.roadName.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFBAE6FD),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -928,43 +1196,85 @@ private fun ActiveTurnByTurnBanner(
 private fun ActiveNavFooterCard(
     route: RouteOption,
     destinationName: String,
+    speedKmh: Float?,
+    showSpeedometer: Boolean,
     distanceUnit: DistanceUnit,
     onStop: () -> Unit,
 ) {
     val colors = LocalNusaNavColors.current
     val s = LocalNusaStrings.current
     val etaText = s.formatEtaDuration(route.trafficAdjustedSeconds)
+    val arrivalClock = formatArrivalClock(route.trafficAdjustedSeconds)
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        shadowElevation = 8.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_nav_footer"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showSpeedometer) {
+                val speedDisplay = convertSpeed(speedKmh ?: 0f, distanceUnit)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.testTag("gps_speedometer_pill"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "$speedDisplay",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = s.speedUnitLabel(distanceUnit),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "$etaText · ${formatDistanceMeters(route.distanceMeters, distanceUnit)}",
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.ecoAccent,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = s.headingToFmt.format(destinationName, s.trafficLabel(route.trafficSummary)),
+                    text = "${s.etaArrivalFmt.format(arrivalClock)} · $destinationName",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            OutlinedButton(onClick = onStop) {
-                Text(s.doneBtn)
+
+            Button(
+                onClick = onStop,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier.testTag("end_route_button"),
+            ) {
+                Text(s.endRouteBtn, maxLines = 1)
             }
         }
     }
@@ -1102,7 +1412,7 @@ private fun RoutePlannerSheetCard(
                 }
             }
 
-            // Vehicle Modes
+            // Vehicle Modes (Mobil, Motor, Jalan Kaki, Transit)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1170,6 +1480,7 @@ private fun RoutePlannerSheetCard(
                     uiState.routes.forEachIndexed { idx, route ->
                         val selected = idx == uiState.selectedRouteIndex
                         val etaText = s.formatEtaDuration(route.trafficAdjustedSeconds)
+                        val arrivalClock = formatArrivalClock(route.trafficAdjustedSeconds)
                         val trafficColor = when (route.trafficSummary) {
                             TrafficLevel.LANCAR -> colors.trafficSmooth
                             TrafficLevel.PADAT_MERAYAP -> colors.trafficModerate
@@ -1183,7 +1494,7 @@ private fun RoutePlannerSheetCard(
                                 if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             ),
                             modifier = Modifier
-                                .width(220.dp)
+                                .width(230.dp)
                                 .clip(MaterialTheme.shapes.medium)
                                 .clickable { onSelectRouteIndex(idx) },
                         ) {
@@ -1198,8 +1509,13 @@ private fun RoutePlannerSheetCard(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "$etaText (${formatDistanceMeters(route.distanceMeters, preferences.distanceUnit)})",
+                                    text = "$etaText · ${formatDistanceMeters(route.distanceMeters, preferences.distanceUnit)}",
                                     style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = s.etaArrivalFmt.format(arrivalClock),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
@@ -1251,162 +1567,6 @@ private fun RoutePlannerSheetCard(
 }
 
 @Composable
-private fun OfflineMapsSheetContent(
-    currentCenter: GeoPoint,
-    styleUrl: String,
-    offlineRegions: List<OfflineRegionSummary>,
-    downloadName: String?,
-    downloadPercent: Int?,
-    offlineHelper: OfflineMapHelper,
-    onProgress: (String?, Int?) -> Unit,
-    onRegionsUpdated: (List<OfflineRegionSummary>) -> Unit,
-    onFocusCity: (GeoPoint) -> Unit,
-    onShowMessage: (String) -> Unit,
-) {
-    val s = LocalNusaStrings.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(s.offlineTitle, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            text = s.offlineSubtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        if (downloadName != null && downloadPercent != null) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(s.downloadingAreaFmt.format(downloadName, downloadPercent), style = MaterialTheme.typography.labelMedium)
-                    LinearProgressIndicator(
-                        progress = { (downloadPercent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-
-        Button(
-            onClick = {
-                val regionTitle = "${s.currentAreaPrefix} (%.2f, %.2f)".format(currentCenter.latitude, currentCenter.longitude)
-                onProgress(regionTitle, 0)
-                offlineHelper.downloadRegion(
-                    name = regionTitle,
-                    center = currentCenter,
-                    radiusDegrees = 0.04,
-                    styleUrl = styleUrl,
-                    onProgress = { pct -> onProgress(regionTitle, pct) },
-                    onComplete = {
-                        onProgress(null, null)
-                        offlineHelper.listRegions { onRegionsUpdated(it) }
-                        onShowMessage(s.offlineReadyFmt.format(regionTitle))
-                    },
-                    onError = { err ->
-                        onProgress(null, null)
-                        onShowMessage(s.offlineFailedFmt.format(err))
-                    },
-                )
-            },
-            enabled = downloadName == null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("download_current_area_button"),
-        ) {
-            Icon(Icons.Filled.CloudDownload, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(s.downloadCurrentAreaBtn)
-        }
-
-        Text(s.popularCitiesTitle, style = MaterialTheme.typography.titleSmall)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            NusantaraPresets.offlineCityPresets.forEach { (cityName, center, radius) ->
-                OutlinedButton(
-                    onClick = {
-                        onProgress(cityName, 0)
-                        offlineHelper.downloadRegion(
-                            name = cityName,
-                            center = center,
-                            radiusDegrees = radius,
-                            styleUrl = styleUrl,
-                            onProgress = { pct -> onProgress(cityName, pct) },
-                            onComplete = {
-                                onProgress(null, null)
-                                offlineHelper.listRegions { onRegionsUpdated(it) }
-                                onFocusCity(center)
-                                onShowMessage(s.cityDownloadedFmt.format(cityName))
-                            },
-                            onError = { err ->
-                                onProgress(null, null)
-                                onShowMessage(s.offlineFailedFmt.format(err))
-                            },
-                        )
-                    },
-                    enabled = downloadName == null,
-                ) {
-                    Text(cityName)
-                }
-            }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text(s.savedRegionsTitle, style = MaterialTheme.typography.titleSmall)
-
-        if (offlineRegions.isEmpty()) {
-            Text(
-                text = s.noOfflineRegions,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            offlineRegions.forEach { region ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(region.name, style = MaterialTheme.typography.titleSmall)
-                            Text(region.statusLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(
-                            onClick = {
-                                offlineHelper.deleteRegion(region.id) {
-                                    offlineHelper.listRegions { onRegionsUpdated(it) }
-                                }
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = s.deleteMapCdFmt.format(region.name))
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
 private fun CompassNorthNeedle(modifier: Modifier = Modifier) {
     val southColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     Canvas(modifier = modifier) {
@@ -1430,6 +1590,38 @@ private fun CompassNorthNeedle(modifier: Modifier = Modifier) {
         }
         drawPath(southPath, color = southColor)
     }
+}
+
+private fun maneuverIcon(type: String, modifier: String): ImageVector {
+    val t = type.lowercase()
+    val m = modifier.lowercase()
+    return when {
+        t == "arrive" -> Icons.Filled.Flag
+        t == "roundabout" || t == "rotary" -> Icons.Filled.RoundaboutRight
+        m.contains("uturn") -> Icons.Filled.UTurnLeft
+        m == "sharp left" -> Icons.Filled.TurnSharpLeft
+        m == "sharp right" -> Icons.Filled.TurnSharpRight
+        m == "slight left" -> Icons.Filled.TurnSlightLeft
+        m == "slight right" -> Icons.Filled.TurnSlightRight
+        m.contains("left") -> Icons.Filled.TurnLeft
+        m.contains("right") -> Icons.Filled.TurnRight
+        t == "depart" || t == "continue" || m == "straight" -> Icons.Filled.Straight
+        else -> Icons.Filled.Navigation
+    }
+}
+
+private fun convertSpeed(speedKmh: Float, unit: DistanceUnit): Int {
+    return if (unit == DistanceUnit.MIL) {
+        (speedKmh * 0.621371f).roundToInt()
+    } else {
+        speedKmh.roundToInt()
+    }
+}
+
+private fun formatArrivalClock(durationSeconds: Double): String {
+    val arrivalMs = System.currentTimeMillis() + (durationSeconds * 1000.0).toLong().coerceAtLeast(60_000L)
+    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
+    return sdf.format(Date(arrivalMs))
 }
 
 private fun formatDistanceMeters(meters: Double, unit: DistanceUnit): String {

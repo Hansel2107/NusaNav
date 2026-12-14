@@ -188,3 +188,44 @@ test("POI reviews enforce filtered query, rating bounds, and owner-only edits", 
     })
   );
 });
+
+test("Waze-style traffic_reports enforce active filter, type allowlist, and owner resolve lock", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertFails(unauth.collection("traffic_reports").where("status", "==", "ACTIVE").get());
+
+  await assertSucceeds(
+    alice.collection("traffic_reports").doc("rep_1").set({
+      userId: ALICE_UID,
+      reporterAlias: "Budi",
+      reportType: "KECELAKAAN",
+      title: "Kecelakaan Tol Dalam Kota",
+      description: "Lajur kanan terhambat",
+      latitude: -6.2088,
+      longitude: 106.8456,
+      status: "ACTIVE",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(bob.collection("traffic_reports").where("status", "==", "ACTIVE").get());
+  await assertFails(bob.collection("traffic_reports").get());
+
+  await assertFails(
+    bob.collection("traffic_reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    alice.collection("traffic_reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

@@ -55,7 +55,7 @@
       "properties": {
         "userId": { "type": "string" },
         "reporterAlias": { "type": "string" },
-        "hazardType": { "type": "string", "enum": ["BANJIR_ROB", "HAJATAN_PASAR", "JALAN_RUSAK", "MACET_PADAT"] },
+        "hazardType": { "type": "string", "enum": ["BANJIR_ROB", "HAJATAN_PASAR", "JALAN_RUSAK", "MACET_PADAT", "KECELAKAAN", "PENUTUPAN_RAZIA"] },
         "title": { "type": "string" },
         "description": { "type": "string" },
         "roadScope": { "type": "string", "enum": ["SEMUA", "RODA_DUA", "MOBIL_SUV"] },
@@ -85,6 +85,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "poiKey", "poiName", "authorAlias", "rating", "comment", "parkingDifficulty", "status", "createdAt", "updatedAt"]
+    },
+    "TrafficReport": {
+      "title": "TrafficReport",
+      "description": "Waze-style real-time traffic incident and road report at user GPS coordinates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reporterAlias": { "type": "string" },
+        "reportType": { "type": "string", "enum": ["BANJIR_ROB", "HAJATAN_PASAR", "JALAN_RUSAK", "MACET_PADAT", "KECELAKAAN", "PENUTUPAN_RAZIA"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reporterAlias", "reportType", "title", "description", "latitude", "longitude", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -103,6 +121,10 @@
     "/road_hazards/{hazardId}": {
       "schema": { "$ref": "#/entities/RoadHazard" },
       "description": "Active community road hazard reports."
+    },
+    "/traffic_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/TrafficReport" },
+      "description": "Real-time Waze-style traffic & incident reports."
     },
     "/poi_reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/PoiReview" },

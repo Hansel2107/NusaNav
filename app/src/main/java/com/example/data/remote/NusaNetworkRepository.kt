@@ -232,8 +232,8 @@ class NusaNetworkRepository(
 ) {
 
     private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(26, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("User-Agent", "NusaNav-Android/1.0 (contact@nusanav.app)")
@@ -423,11 +423,183 @@ class NusaNetworkRepository(
             ?: nominatimRes.exceptionOrNull()
             ?: geocoderRes.exceptionOrNull()
 
-        val deduped = deduplicateSuggestions(combined).take(10)
+        val deduped = deduplicateByRadius(combined, biasCenter, minMeters = 15.0)
+            .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+            .take(15)
         return if (deduped.isNotEmpty() || anySuccess) {
             Result.success(deduped)
         } else {
             Result.failure(lastError as? Exception ?: IllegalStateException("Search failed"))
+        }
+    }
+
+    /**
+     * Google Maps-style multi-point search: queries Overpass API within 4,000 m (expanding to
+     * 8,000 m when fewer than 3 results match) combined with Photon (limit=15) & Nominatim/Geocoder,
+     * removes duplicates within < 15 m, computes Haversine distances, and sorts nearest-first.
+     */
+    suspend fun searchAllNearby(
+        query: String,
+        center: GeoPoint,
+        language: AppLanguage = AppLanguage.ID,
+    ): Result<List<SearchSuggestion>> {
+        val effLang = resolveEffectiveLanguage(language)
+        val parsedCoord = parseCoordinatesOrNull(query)
+        if (parsedCoord != null) {
+            val d = haversineMeters(center, parsedCoord)
+            val coordTitle = when (effLang) {
+                AppLanguage.ID -> "Koordinat %.5f, %.5f"
+                AppLanguage.JA -> "座標 %.5f, %.5f"
+                AppLanguage.ZH -> "坐标 %.5f, %.5f"
+                AppLanguage.KO -> "좌표 %.5f, %.5f"
+                AppLanguage.AR -> "إحداثيات %.5f, %.5f"
+                AppLanguage.ES -> "Coordenadas %.5f, %.5f"
+                else -> "Coordinates %.5f, %.5f"
+            }.format(parsedCoord.latitude, parsedCoord.longitude)
+            return Result.success(
+                listOf(
+                    SearchSuggestion(
+                        id = "coord_${parsedCoord.latitude}_${parsedCoord.longitude}",
+                        title = coordTitle,
+                        subtitle = if (effLang == AppLanguage.ID) "Titik koordinat langsung" else "Direct coordinate point",
+                        latitude = parsedCoord.latitude,
+                        longitude = parsedCoord.longitude,
+                        category = if (effLang == AppLanguage.ID) "Koordinat" else "GPS",
+                        distanceMeters = d,
+                    ),
+                ),
+            )
+        }
+
+        val trimmed = query.trim()
+        val fallbackPrefix = if (effLang == AppLanguage.ID) "Lokasi" else "Place"
+        val expandedQueries = expandIndonesianSearchQueries(trimmed)
+        val safePhotonLang = when (effLang.photonLang.lowercase()) {
+            "en", "de", "fr", "it", "default" -> effLang.photonLang.lowercase()
+            else -> "default"
+        }
+
+        val (overpassRes, photonRes) = coroutineScope {
+            val overpassDeferred = async(Dispatchers.IO) {
+                runCatching {
+                    val primary = queryOverpassKeyword(trimmed, center, radiusMeters = 4000, fallbackPrefix = fallbackPrefix)
+                    if (primary.size < 3) {
+                        val expanded = queryOverpassKeyword(trimmed, center, radiusMeters = 8000, fallbackPrefix = fallbackPrefix)
+                        (primary + expanded)
+                    } else {
+                        primary
+                    }
+                }
+            }
+            val photonDeferred = async(Dispatchers.IO) {
+                runCatching {
+                    withTimeoutOrNull(8500L) {
+                        val response = photonApi.search(
+                            query = categoryToPhotonKeyword(expandedQueries.first()),
+                            lat = center.latitude,
+                            lon = center.longitude,
+                            limit = 15,
+                            lang = safePhotonLang,
+                        )
+                        response.features.mapIndexedNotNull { idx, feature ->
+                            val coords = feature.geometry?.coordinates ?: return@mapIndexedNotNull null
+                            if (coords.size < 2) return@mapIndexedNotNull null
+                            val props = feature.properties
+                            val title = props?.name?.takeIf { it.isNotBlank() }
+                                ?: props?.street?.takeIf { it.isNotBlank() }
+                                ?: "$fallbackPrefix #$idx"
+                            val subtitle = listOfNotNull(props?.street, props?.city, props?.state, props?.country)
+                                .distinct()
+                                .joinToString(", ")
+                                .ifBlank { "%.4f, %.4f".format(coords[1], coords[0]) }
+                            SearchSuggestion(
+                                id = "photon_${idx}_${coords[1]}_${coords[0]}",
+                                title = title,
+                                subtitle = subtitle,
+                                latitude = coords[1],
+                                longitude = coords[0],
+                                category = props?.osm_value ?: fallbackPrefix,
+                            )
+                        }
+                    } ?: emptyList()
+                }
+            }
+            overpassDeferred.await() to photonDeferred.await()
+        }
+
+        val combined = mutableListOf<SearchSuggestion>()
+        overpassRes.getOrNull()?.let { combined.addAll(it) }
+        photonRes.getOrNull()?.let { combined.addAll(it) }
+
+        // If very few results came from Overpass + Photon (e.g. specific campus/landmark far away), run Nominatim + Geocoder
+        var extraSuccess = false
+        if (combined.size < 3) {
+            val fallbackSearch = searchPlaces(trimmed, center, effLang)
+            fallbackSearch.getOrNull()?.let {
+                combined.addAll(it)
+                extraSuccess = true
+            }
+        }
+
+        val deduped = deduplicateByRadius(combined, center, minMeters = 15.0)
+            .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+            .take(60)
+
+        val anySuccess = overpassRes.isSuccess || photonRes.isSuccess || extraSuccess
+        val lastError = overpassRes.exceptionOrNull() ?: photonRes.exceptionOrNull()
+
+        return if (deduped.isNotEmpty() || anySuccess) {
+            Result.success(deduped)
+        } else {
+            Result.failure(lastError as? Exception ?: IllegalStateException("Multi-point search failed"))
+        }
+    }
+
+    private suspend fun queryOverpassKeyword(
+        keyword: String,
+        center: GeoPoint,
+        radiusMeters: Int,
+        fallbackPrefix: String,
+    ): List<SearchSuggestion> {
+        val ql = buildOverpassPoiQuery(
+            keyword = keyword,
+            lat = center.latitude,
+            lon = center.longitude,
+            radiusMeters = radiusMeters,
+        )
+        val response = withTimeoutOrNull(22_000L) {
+            overpassApi.queryPois(ql)
+        } ?: return emptyList()
+
+        return response.elements.mapNotNull { el ->
+            val tags = el.tags ?: return@mapNotNull null
+            val lat = el.lat ?: el.center?.lat ?: return@mapNotNull null
+            val lon = el.lon ?: el.center?.lon ?: return@mapNotNull null
+            val title = tags["name"]?.takeIf { it.isNotBlank() }
+                ?: tags["brand"]?.takeIf { it.isNotBlank() }
+                ?: tags["shop"]?.replaceFirstChar { it.uppercase() }
+                ?: tags["amenity"]?.replaceFirstChar { it.uppercase() }
+                ?: return@mapNotNull null
+            val subtitle = listOfNotNull(
+                tags["addr:street"]?.let { st ->
+                    val num = tags["addr:housenumber"]
+                    if (num != null) "$st No. $num" else st
+                },
+                tags["addr:suburb"] ?: tags["addr:city"],
+                tags["brand"]?.takeIf { !title.contains(it, ignoreCase = true) },
+            ).distinct().joinToString(", ").ifBlank { "%.4f, %.4f".format(lat, lon) }
+            val cat = (tags["amenity"] ?: tags["shop"] ?: fallbackPrefix)
+                .replace("_", " ")
+                .replaceFirstChar { it.uppercase() }
+            SearchSuggestion(
+                id = "ovp_${el.id}_${lat}_${lon}",
+                title = title,
+                subtitle = subtitle,
+                latitude = lat,
+                longitude = lon,
+                category = cat,
+                distanceMeters = haversineMeters(center, GeoPoint(lat, lon)),
+            )
         }
     }
 
@@ -676,7 +848,7 @@ class NusaNetworkRepository(
                 else -> "Local Road"
             }
 
-            val rawOptions = response.routes.mapIndexed { idx, route ->
+            val rawOptions = response.routes.take(3).mapIndexed { idx, route ->
                 val geoPoints = route.geometry?.coordinates.orEmpty().mapNotNull { pair ->
                     if (pair.size >= 2) GeoPoint(pair[1], pair[0]) else null
                 }
@@ -931,6 +1103,74 @@ class NusaNetworkRepository(
                 )
             }.sortedByDescending { it.first }
                 .map { it.second }
+        }
+
+        fun keywordToOverpassRegex(keyword: String): String {
+            val clean = keyword.trim()
+            return when (clean.lowercase()) {
+                "spbu", "bensin" -> "fuel|spbu|pertamina|shell|bp|vivo"
+                "minimarket", "toko" -> "convenience|supermarket|indomaret|alfamart|alfamidi|lawson|minimarket"
+                "kopi & resto", "kopi", "kafe", "restoran" -> "cafe|coffee|kopi|restaurant|resto|warung|kafe"
+                "atm", "bank" -> "atm|bank|bri|bca|mandiri|bni"
+                "masjid", "musholla" -> "mosque|masjid|musholla|place_of_worship"
+                "rumah sakit", "klinik" -> "hospital|clinic|puskesmas|rumah sakit|rsud"
+                "bengkel" -> "car_repair|motorcycle_repair|bengkel|tambal ban"
+                else -> clean
+                    .replace("\\", "")
+                    .replace("\"", "")
+                    .replace("[", "")
+                    .replace("]", "")
+                    .replace("(", "")
+                    .replace(")", "")
+                    .trim()
+            }
+        }
+
+        private fun categoryToPhotonKeyword(keyword: String): String = when (keyword.trim().lowercase()) {
+            "kopi & resto" -> "cafe"
+            "rumah sakit" -> "hospital"
+            else -> keyword
+        }
+
+        fun buildOverpassPoiQuery(
+            keyword: String,
+            lat: Double,
+            lon: Double,
+            radiusMeters: Int,
+        ): String {
+            val regex = keywordToOverpassRegex(keyword)
+            return """
+                [out:json][timeout:25];
+                (
+                  node["name"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                  way["name"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                  node["brand"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                  way["brand"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                  node["shop"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                  node["amenity"~"$regex",i](around:$radiusMeters,$lat,$lon);
+                );
+                out center 60;
+            """.trimIndent()
+        }
+
+        fun deduplicateByRadius(
+            items: List<SearchSuggestion>,
+            origin: GeoPoint,
+            minMeters: Double = 15.0,
+        ): List<SearchSuggestion> {
+            val result = mutableListOf<SearchSuggestion>()
+            for (raw in items) {
+                val itemPt = GeoPoint(raw.latitude, raw.longitude)
+                val dist = raw.distanceMeters ?: haversineMeters(origin, itemPt)
+                val item = raw.copy(distanceMeters = dist)
+                val duplicate = result.any { existing ->
+                    haversineMeters(GeoPoint(existing.latitude, existing.longitude), itemPt) < minMeters
+                }
+                if (!duplicate) {
+                    result.add(item)
+                }
+            }
+            return result
         }
 
         fun deduplicateSuggestions(items: List<SearchSuggestion>): List<SearchSuggestion> {

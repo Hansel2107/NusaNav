@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -60,6 +61,11 @@ data class MapCameraCommand(
     val tilt: Double? = null,
 )
 
+data class MapBoundsCommand(
+    val points: List<GeoPoint>,
+    val nonce: Int,
+)
+
 data class NusaNavUiState(
     val currentUserId: String = "",
     val displayName: String = "Pengguna NusaNav",
@@ -71,8 +77,14 @@ data class NusaNavUiState(
     val currentSpeedKmh: Float? = null,
     val hasLocationPermission: Boolean = false,
     val cameraCommand: MapCameraCommand? = null,
+    val boundsFitCommand: MapBoundsCommand? = null,
     val searchQuery: String = "",
     val searchSuggestions: List<SearchSuggestion> = emptyList(),
+    val searchPinResults: List<SearchSuggestion> = emptyList(),
+    val selectedSearchPlace: SearchSuggestion? = null,
+    val activeSearchQuery: String? = null,
+    val lastSearchCenter: GeoPoint? = null,
+    val showSearchThisArea: Boolean = false,
     val isSearching: Boolean = false,
     val searchCompletedEmpty: Boolean = false,
     val searchStatusNotice: String? = null,
@@ -122,13 +134,23 @@ class NusaNavViewModel(
     val preferences: StateFlow<NusaPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NusaPreferences())
 
+    val searchHistory: StateFlow<List<SearchSuggestion>> = prefsRepo.searchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val pois: StateFlow<List<PoiItem>> = localPoiRepo.poisFlow
         .map { list -> list.map { localPoiRepo.toDomain(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val hazardsState: StateFlow<UiState<List<RoadHazardDoc>>> = (
         if (isCloudAuthenticated) {
-            firestoreRepo!!.observeActiveHazards()
+            combine(
+                firestoreRepo!!.observeActiveHazards(),
+                firestoreRepo.observeActiveTrafficReports()
+                    .map { reports -> reports.map { it.toRoadHazardDoc() } }
+                    .catch { emit(emptyList()) },
+            ) { hazards, reports ->
+                (reports + hazards).distinctBy { it.id }
+            }
         } else {
             localPoiRepo.observeLocalHazards()
         }
@@ -180,6 +202,10 @@ class NusaNavViewModel(
 
     private var searchJob: Job? = null
     private var lastRerouteMs: Long = 0L
+    private var offRouteSinceMs: Long? = null
+    private var spoken300mStepIdx: Int = -1
+    private var spoken50mStepIdx: Int = -1
+    private var spokenArrivalRouteId: String? = null
 
     init {
         viewModelScope.launch {
@@ -219,7 +245,16 @@ class NusaNavViewModel(
     }
 
     fun onMapCenterMoved(center: GeoPoint) {
-        _uiState.update { it.copy(mapCenter = center) }
+        _uiState.update { state ->
+            val movedEnough = state.activeSearchQuery != null &&
+                state.lastSearchCenter != null &&
+                !state.isNavigating &&
+                NusaNetworkRepository.haversineMeters(state.lastSearchCenter, center) > 800.0
+            state.copy(
+                mapCenter = center,
+                showSearchThisArea = if (movedEnough) true else state.showSearchThisArea,
+            )
+        }
     }
 
     fun setLocationPermission(granted: Boolean) {
@@ -243,7 +278,7 @@ class NusaNavViewModel(
                 isFollowingCamera = true,
                 cameraCommand = MapCameraCommand(
                     target = target,
-                    zoom = if (cur.isNavigating) 16.5 else 15.8,
+                    zoom = if (cur.isNavigating) 17.5 else 15.8,
                     nonce = (cur.cameraCommand?.nonce ?: 0) + 1,
                     bearing = followBearing,
                     tilt = followTilt,
@@ -276,7 +311,7 @@ class NusaNavViewModel(
             val nextCam = when {
                 state.isNavigating && state.isFollowingCamera -> MapCameraCommand(
                     target = location,
-                    zoom = 16.5,
+                    zoom = 17.5,
                     nonce = (state.cameraCommand?.nonce ?: 0) + 1,
                     bearing = if (prefs.northUpLockEnabled) 0.0 else nextBearing.toDouble(),
                     tilt = if (prefs.tilt3dEnabled) 45.0 else 0.0,
@@ -303,18 +338,51 @@ class NusaNavViewModel(
             val activeRoute = state.routes.getOrNull(state.selectedRouteIndex) ?: return
             val distOffRoute = NusaNetworkRepository.distancePointToPolylineMeters(location, activeRoute.points)
             val now = System.currentTimeMillis()
-            if (prefs.autoRerouteEnabled && distOffRoute > 45.0 && (now - lastRerouteMs) > 8000L && state.destination != null) {
-                lastRerouteMs = now
-                val str = currentStrings()
-                _uiState.update {
-                    it.copy(
-                        autoRerouteNotice = str.offRouteNoticeFmt.format(distOffRoute.toInt()),
-                        voiceNonce = it.voiceNonce + 1,
-                        voiceText = str.offRouteVoice,
+            if (prefs.autoRerouteEnabled && distOffRoute > 45.0 && state.destination != null) {
+                val offStartedAt = offRouteSinceMs ?: now.also { offRouteSinceMs = it }
+                if ((now - offStartedAt) >= 3000L && (now - lastRerouteMs) > 8000L) {
+                    lastRerouteMs = now
+                    offRouteSinceMs = null
+                    val str = currentStrings()
+                    _uiState.update {
+                        it.copy(
+                            autoRerouteNotice = str.offRouteNoticeFmt.format(distOffRoute.toInt()),
+                            voiceNonce = it.voiceNonce + 1,
+                            voiceText = str.offRouteVoice,
+                        )
+                    }
+                    calculateRouteTo(state.destination, customOrigin = location, keepNavigating = true)
+                    return
+                }
+            } else {
+                offRouteSinceMs = null
+            }
+
+            val destPoint = state.destination?.let { GeoPoint(it.latitude, it.longitude) }
+            val distToFinalDest = destPoint?.let { NusaNetworkRepository.haversineMeters(location, it) } ?: Double.MAX_VALUE
+            val effLang = effectiveLanguage()
+            if (distToFinalDest <= 35.0 && spokenArrivalRouteId != activeRoute.id) {
+                spokenArrivalRouteId = activeRoute.id
+                val arrivalSpeech = NusaNetworkRepository.translateOsmManeuver(
+                    type = "arrive",
+                    modifier = "",
+                    roadName = state.destination?.title.orEmpty(),
+                    exit = null,
+                    language = effLang,
+                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        currentStepIndex = (activeRoute.steps.lastIndex).coerceAtLeast(0),
+                        distanceToNextStepMeters = distToFinalDest,
+                        voiceNonce = cur.voiceNonce + 1,
+                        voiceText = arrivalSpeech,
+                        autoRerouteNotice = null,
                     )
                 }
-                calculateRouteTo(state.destination, customOrigin = location, keepNavigating = true)
-            } else if (activeRoute.steps.isNotEmpty()) {
+                return
+            }
+
+            if (activeRoute.steps.isNotEmpty()) {
                 val nearestIdx = activeRoute.steps.indices.minByOrNull { idx ->
                     val s = activeRoute.steps[idx]
                     NusaNetworkRepository.haversineMeters(location, GeoPoint(s.latitude, s.longitude))
@@ -325,16 +393,46 @@ class NusaNavViewModel(
                     GeoPoint(step.latitude, step.longitude),
                 )
                 val stepChanged = nearestIdx != state.currentStepIndex
+                val shouldSpeak300m = distToStep in 140.0..330.0 && spoken300mStepIdx != nearestIdx
+                val shouldSpeak50m = distToStep <= 65.0 && spoken50mStepIdx != nearestIdx
+
+                var spokenMessage: String? = null
+                if (shouldSpeak50m) {
+                    spoken50mStepIdx = nearestIdx
+                    spokenMessage = formatSpokenTurn(effLang, distToStep, step.instructionId, immediate = true)
+                } else if (shouldSpeak300m) {
+                    spoken300mStepIdx = nearestIdx
+                    spokenMessage = formatSpokenTurn(effLang, distToStep, step.instructionId, immediate = false)
+                } else if (stepChanged) {
+                    spokenMessage = step.instructionId
+                }
+
                 _uiState.update { cur ->
                     cur.copy(
                         currentStepIndex = nearestIdx,
                         distanceToNextStepMeters = distToStep,
-                        voiceNonce = if (stepChanged) cur.voiceNonce + 1 else cur.voiceNonce,
-                        voiceText = if (stepChanged) step.instructionId else cur.voiceText,
+                        voiceNonce = if (spokenMessage != null) cur.voiceNonce + 1 else cur.voiceNonce,
+                        voiceText = spokenMessage ?: cur.voiceText,
                         autoRerouteNotice = null,
                     )
                 }
             }
+        } else {
+            offRouteSinceMs = null
+        }
+    }
+
+    private fun formatSpokenTurn(
+        language: AppLanguage,
+        distanceMeters: Double,
+        instruction: String,
+        immediate: Boolean,
+    ): String {
+        val roundedMeters = ((distanceMeters / 10.0).toInt() * 10).coerceAtLeast(20)
+        return if (language == AppLanguage.ID) {
+            if (immediate) "$roundedMeters meter lagi, $instruction" else "Dalam $roundedMeters meter, $instruction"
+        } else {
+            if (immediate) "In $roundedMeters meters, $instruction" else "In $roundedMeters meters, $instruction"
         }
     }
 
@@ -377,7 +475,7 @@ class NusaNavViewModel(
         }
     }
 
-    // --- Search & Reverse Geocoding ---
+    // --- Multi-Point Search, Autocomplete & Reverse Geocoding ---
 
     fun onSearchQueryChanged(query: String) {
         _uiState.update {
@@ -400,30 +498,69 @@ class NusaNavViewModel(
             return
         }
         searchJob = viewModelScope.launch {
-            delay(280L)
-            executeSearch(query, autoSelectTop = false)
+            delay(400L)
+            executeAutocomplete(query)
         }
     }
 
     fun submitSearch() {
-        val state = _uiState.value
-        val trimmed = state.searchQuery.trim()
+        val trimmed = _uiState.value.searchQuery.trim()
         if (trimmed.length < 2) return
-        if (!state.isSearching && state.searchSuggestions.isNotEmpty()) {
-            onSelectSearchSuggestion(state.searchSuggestions.first())
-            return
-        }
         searchJob?.cancel()
+        val center = _uiState.value.userGpsLocation ?: _uiState.value.mapCenter
         searchJob = viewModelScope.launch {
-            executeSearch(trimmed, autoSelectTop = true)
+            executeMultiPointSearch(
+                rawQuery = trimmed,
+                searchCenter = center,
+                isCategorySearch = false,
+                isAreaRequery = false,
+            )
         }
     }
 
-    private suspend fun executeSearch(rawQuery: String, autoSelectTop: Boolean) {
+    fun searchCategoryOnMap(categoryKey: String) {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                searchQuery = categoryKey,
+                searchSuggestions = emptyList(),
+                searchCompletedEmpty = false,
+                searchStatusNotice = null,
+            )
+        }
+        val center = _uiState.value.userGpsLocation ?: _uiState.value.mapCenter
+        searchJob = viewModelScope.launch {
+            executeMultiPointSearch(
+                rawQuery = categoryKey,
+                searchCenter = center,
+                isCategorySearch = true,
+                isAreaRequery = false,
+            )
+        }
+    }
+
+    fun searchInCurrentArea() {
+        val q = (_uiState.value.activeSearchQuery ?: _uiState.value.searchQuery).trim()
+        if (q.length < 2) return
+        searchJob?.cancel()
+        val center = _uiState.value.mapCenter
+        searchJob = viewModelScope.launch {
+            executeMultiPointSearch(
+                rawQuery = q,
+                searchCenter = center,
+                isCategorySearch = true,
+                isAreaRequery = true,
+            )
+        }
+    }
+
+    private suspend fun executeAutocomplete(rawQuery: String) {
         val trimmed = rawQuery.trim()
         if (trimmed.length < 2) return
         val str = currentStrings()
+        val origin = _uiState.value.userGpsLocation ?: _uiState.value.mapCenter
         val localMatches = NusaNetworkRepository.matchLocalPois(trimmed, pois.value)
+            .map { it.copy(distanceMeters = NusaNetworkRepository.haversineMeters(origin, GeoPoint(it.latitude, it.longitude))) }
         _uiState.update { state ->
             state.copy(
                 isSearching = true,
@@ -432,19 +569,14 @@ class NusaNavViewModel(
                 searchSuggestions = if (localMatches.isNotEmpty()) localMatches else state.searchSuggestions,
             )
         }
-        val bias = _uiState.value.userGpsLocation ?: _uiState.value.mapCenter
-        val remoteResult = networkRepo.searchPlaces(trimmed, bias, effectiveLanguage())
+        val remoteResult = networkRepo.searchPlaces(trimmed, origin, effectiveLanguage())
         val remoteList = remoteResult.getOrElse { emptyList() }
-        val merged = NusaNetworkRepository.deduplicateSuggestions(localMatches + remoteList).take(10)
+        val merged = NusaNetworkRepository.deduplicateByRadius(localMatches + remoteList, origin, minMeters = 15.0)
+            .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+            .take(12)
 
         if (_uiState.value.searchQuery.trim() != trimmed) {
             _uiState.update { it.copy(isSearching = false) }
-            return
-        }
-
-        if (autoSelectTop && merged.isNotEmpty()) {
-            _uiState.update { it.copy(isSearching = false, searchCompletedEmpty = false, searchStatusNotice = null) }
-            onSelectSearchSuggestion(merged.first())
             return
         }
 
@@ -468,12 +600,116 @@ class NusaNavViewModel(
         }
     }
 
+    private suspend fun executeMultiPointSearch(
+        rawQuery: String,
+        searchCenter: GeoPoint,
+        isCategorySearch: Boolean,
+        isAreaRequery: Boolean,
+    ) {
+        val trimmed = rawQuery.trim()
+        if (trimmed.length < 2) return
+        val str = currentStrings()
+        val userOrigin = _uiState.value.userGpsLocation ?: searchCenter
+
+        _uiState.update {
+            it.copy(
+                isSearching = true,
+                searchSuggestions = emptyList(),
+                searchCompletedEmpty = false,
+                searchStatusNotice = null,
+                showSearchThisArea = false,
+            )
+        }
+
+        val localMatches = NusaNetworkRepository.matchLocalPois(trimmed, pois.value)
+            .map { it.copy(distanceMeters = NusaNetworkRepository.haversineMeters(userOrigin, GeoPoint(it.latitude, it.longitude))) }
+
+        val remoteResult = networkRepo.searchAllNearby(trimmed, searchCenter, effectiveLanguage())
+        val remoteList = remoteResult.getOrElse { emptyList() }
+        val merged = NusaNetworkRepository.deduplicateByRadius(localMatches + remoteList, userOrigin, minMeters = 15.0)
+            .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+            .take(60)
+
+        if (merged.isEmpty()) {
+            val notice = when {
+                !networkRepo.hasInternetConnection() -> str.searchOfflineFmt.format(trimmed)
+                remoteResult.isFailure -> str.searchNetworkErrorMsg
+                else -> str.searchNotFoundFmt.format(trimmed)
+            }
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    searchPinResults = emptyList(),
+                    selectedSearchPlace = null,
+                    activeSearchQuery = trimmed,
+                    lastSearchCenter = searchCenter,
+                    searchCompletedEmpty = true,
+                    searchStatusNotice = notice,
+                )
+            }
+            return
+        }
+
+        val isExactCoord = NusaNetworkRepository.parseCoordinatesOrNull(trimmed) != null
+        val shouldAutoSelectSingle = !isCategorySearch && !isAreaRequery && (merged.size == 1 || isExactCoord)
+
+        if (shouldAutoSelectSingle) {
+            val top = merged.first()
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    searchPinResults = merged,
+                    activeSearchQuery = trimmed,
+                    lastSearchCenter = searchCenter,
+                    showSearchThisArea = false,
+                    searchCompletedEmpty = false,
+                    searchStatusNotice = null,
+                )
+            }
+            onSelectSearchSuggestion(top)
+            return
+        }
+
+        val boundsPoints = buildList {
+            _uiState.value.userGpsLocation?.let { add(it) }
+            merged.take(25).forEach { add(GeoPoint(it.latitude, it.longitude)) }
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                isSearching = false,
+                searchSuggestions = emptyList(),
+                searchPinResults = merged,
+                selectedSearchPlace = null,
+                destination = null,
+                routes = emptyList(),
+                isNavigating = false,
+                reversedPoint = null,
+                reversedAddress = null,
+                activeSearchQuery = trimmed,
+                lastSearchCenter = searchCenter,
+                showSearchThisArea = false,
+                searchCompletedEmpty = false,
+                searchStatusNotice = null,
+                boundsFitCommand = MapBoundsCommand(
+                    points = boundsPoints,
+                    nonce = (state.boundsFitCommand?.nonce ?: 0) + 1,
+                ),
+            )
+        }
+    }
+
     fun clearSearch() {
         searchJob?.cancel()
         _uiState.update {
             it.copy(
                 searchQuery = "",
                 searchSuggestions = emptyList(),
+                searchPinResults = emptyList(),
+                selectedSearchPlace = null,
+                activeSearchQuery = null,
+                lastSearchCenter = null,
+                showSearchThisArea = false,
                 isSearching = false,
                 searchCompletedEmpty = false,
                 searchStatusNotice = null,
@@ -481,17 +717,55 @@ class NusaNavViewModel(
         }
     }
 
+    fun clearSearchHistory() {
+        viewModelScope.launch { prefsRepo.clearSearchHistory() }
+    }
+
     fun onSelectSearchSuggestion(suggestion: SearchSuggestion) {
         searchJob?.cancel()
-        _uiState.update {
-            it.copy(
+        viewModelScope.launch { prefsRepo.addSearchHistory(suggestion) }
+        _uiState.update { state ->
+            val updatedPins = if (state.searchPinResults.any { it.id == suggestion.id }) {
+                state.searchPinResults
+            } else {
+                listOf(suggestion)
+            }
+            state.copy(
                 searchQuery = suggestion.title,
                 searchSuggestions = emptyList(),
+                searchPinResults = updatedPins,
+                selectedSearchPlace = suggestion,
+                activeSearchQuery = state.activeSearchQuery ?: suggestion.title,
+                showSearchThisArea = false,
                 searchCompletedEmpty = false,
                 searchStatusNotice = null,
                 destination = suggestion,
                 reversedPoint = null,
                 reversedAddress = null,
+            )
+        }
+        focusCameraOn(GeoPoint(suggestion.latitude, suggestion.longitude), zoom = 15.8)
+        calculateRouteTo(suggestion)
+    }
+
+    fun selectPinFromMapOrList(suggestion: SearchSuggestion) {
+        searchJob?.cancel()
+        viewModelScope.launch { prefsRepo.addSearchHistory(suggestion) }
+        _uiState.update { state ->
+            val updatedPins = if (state.searchPinResults.any { it.id == suggestion.id }) {
+                state.searchPinResults
+            } else {
+                listOf(suggestion) + state.searchPinResults
+            }
+            state.copy(
+                searchSuggestions = emptyList(),
+                searchPinResults = updatedPins,
+                selectedSearchPlace = suggestion,
+                destination = suggestion,
+                reversedPoint = null,
+                reversedAddress = null,
+                searchCompletedEmpty = false,
+                searchStatusNotice = null,
             )
         }
         focusCameraOn(GeoPoint(suggestion.latitude, suggestion.longitude), zoom = 15.8)
@@ -534,6 +808,7 @@ class NusaNavViewModel(
         _uiState.update {
             it.copy(
                 destination = suggestion,
+                selectedSearchPlace = suggestion,
                 reversedPoint = null,
                 reversedAddress = null,
             )
@@ -591,6 +866,12 @@ class NusaNavViewModel(
                 language = lang,
             ).onSuccess { routes ->
                 val firstStep = routes.firstOrNull()?.steps?.firstOrNull()
+                if (!keepNavigating) {
+                    offRouteSinceMs = null
+                    spoken300mStepIdx = -1
+                    spoken50mStepIdx = -1
+                    spokenArrivalRouteId = null
+                }
                 _uiState.update { state ->
                     state.copy(
                         routes = routes,
@@ -632,6 +913,10 @@ class NusaNavViewModel(
 
         val origin = state.userGpsLocation ?: route.points.firstOrNull() ?: state.mapCenter
         val initialBearing = computeRouteHeadingFrom(origin, route) ?: state.userBearingDegrees
+        offRouteSinceMs = null
+        spoken300mStepIdx = -1
+        spoken50mStepIdx = -1
+        spokenArrivalRouteId = null
 
         _uiState.update {
             it.copy(
@@ -646,7 +931,7 @@ class NusaNavViewModel(
                 autoRerouteNotice = null,
                 cameraCommand = MapCameraCommand(
                     target = origin,
-                    zoom = 16.5,
+                    zoom = 17.5,
                     nonce = (it.cameraCommand?.nonce ?: 0) + 1,
                     bearing = if (prefs.northUpLockEnabled) 0.0 else initialBearing.toDouble(),
                     tilt = if (prefs.tilt3dEnabled) 45.0 else 0.0,
@@ -656,6 +941,10 @@ class NusaNavViewModel(
     }
 
     fun stopTurnByTurnNavigation() {
+        offRouteSinceMs = null
+        spoken300mStepIdx = -1
+        spoken50mStepIdx = -1
+        spokenArrivalRouteId = null
         _uiState.update {
             it.copy(
                 isNavigating = false,
@@ -694,7 +983,7 @@ class NusaNavViewModel(
                 voiceText = step.instructionId,
                 cameraCommand = MapCameraCommand(
                     target = stepPoint,
-                    zoom = 16.5,
+                    zoom = 17.5,
                     nonce = (it.cameraCommand?.nonce ?: 0) + 1,
                     bearing = if (prefs.northUpLockEnabled) 0.0 else nextBearing.toDouble(),
                     tilt = if (prefs.tilt3dEnabled) 45.0 else 0.0,
@@ -704,9 +993,11 @@ class NusaNavViewModel(
     }
 
     fun clearRoute() {
+        offRouteSinceMs = null
         _uiState.update {
             it.copy(
                 destination = null,
+                selectedSearchPlace = null,
                 routes = emptyList(),
                 isNavigating = false,
                 previewNavPoint = null,
@@ -937,14 +1228,57 @@ class NusaNavViewModel(
         }
     }
 
+    fun reportQuickTrafficIncident(type: HazardType, point: GeoPoint) {
+        val str = currentStrings()
+        val label = str.hazardLabel(type)
+        viewModelScope.launch {
+            val repo = firestoreRepo
+            if (repo != null && currentUserId.isNotBlank()) {
+                repo.reportTrafficIncident(
+                    reporterAlias = _uiState.value.displayName,
+                    reportType = type,
+                    title = label,
+                    description = str.quickHazardMapSource,
+                    latitude = point.latitude,
+                    longitude = point.longitude,
+                ).onSuccess {
+                    _uiState.update { it.copy(statusMessage = str.quickReportSentMsg) }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(statusMessage = err.localizedMessage ?: str.hazardFailedMsg) }
+                }
+            } else {
+                localPoiRepo.saveLocalHazard(
+                    reporterAlias = _uiState.value.displayName,
+                    hazardType = type,
+                    title = label,
+                    description = str.quickHazardMapSource,
+                    roadScope = RoadScope.SEMUA,
+                    severity = when (type) {
+                        HazardType.KECELAKAAN, HazardType.MACET_PADAT, HazardType.BANJIR_ROB -> 3
+                        else -> 2
+                    },
+                    latitude = point.latitude,
+                    longitude = point.longitude,
+                )
+                _uiState.update { it.copy(statusMessage = str.quickReportSentMsg) }
+            }
+        }
+    }
+
     fun resolveHazard(hazardId: String) {
         val str = currentStrings()
         viewModelScope.launch {
             val repo = firestoreRepo
             if (repo != null && currentUserId.isNotBlank()) {
-                repo.resolveRoadHazard(hazardId)
-                    .onSuccess { _uiState.update { it.copy(statusMessage = str.hazardResolvedMsg) } }
-                    .onFailure { err -> _uiState.update { it.copy(statusMessage = err.localizedMessage ?: str.hazardResolveFailedMsg) } }
+                if (hazardId.startsWith("tr_")) {
+                    repo.resolveTrafficReport(hazardId.removePrefix("tr_"))
+                        .onSuccess { _uiState.update { it.copy(statusMessage = str.hazardResolvedMsg) } }
+                        .onFailure { err -> _uiState.update { it.copy(statusMessage = err.localizedMessage ?: str.hazardResolveFailedMsg) } }
+                } else {
+                    repo.resolveRoadHazard(hazardId)
+                        .onSuccess { _uiState.update { it.copy(statusMessage = str.hazardResolvedMsg) } }
+                        .onFailure { err -> _uiState.update { it.copy(statusMessage = err.localizedMessage ?: str.hazardResolveFailedMsg) } }
+                }
             } else {
                 localPoiRepo.resolveLocalHazard(hazardId)
                 _uiState.update { it.copy(statusMessage = str.hazardResolvedMsg) }

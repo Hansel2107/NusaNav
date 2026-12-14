@@ -16,7 +16,7 @@ enum class MapVisualMode(val label: String) {
 enum class VehicleMode(val label: String, val osrmProfile: String) {
     MOBIL("Mobil", "driving"),
     MOTOR("Motor", "driving"),
-    JALAN_KAKI("Jalan", "foot"),
+    JALAN_KAKI("Jalan", "walking"),
     TRANSIT("Transit", "driving"),
 }
 
@@ -27,10 +27,12 @@ enum class RoadWidthFilter(val label: String, val shortDesc: String) {
 }
 
 enum class HazardType(val label: String) {
-    BANJIR_ROB("Banjir / Rob"),
+    BANJIR_ROB("Banjir / Genangan"),
     HAJATAN_PASAR("Hajatan / Pasar Tumpah"),
-    JALAN_RUSAK("Jalan Rusak Parah"),
-    MACET_PADAT("Macet Total"),
+    JALAN_RUSAK("Jalan Rusak / Lubang"),
+    MACET_PADAT("Macet"),
+    KECELAKAAN("Kecelakaan"),
+    PENUTUPAN_RAZIA("Penutupan Jalan / Razia"),
 }
 
 enum class RoadScope(val label: String) {
@@ -92,6 +94,7 @@ data class SearchSuggestion(
     val latitude: Double,
     val longitude: Double,
     val category: String,
+    val distanceMeters: Double? = null,
 )
 
 data class RouteStep(
@@ -234,6 +237,41 @@ data class RoadHazardDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class TrafficReportDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val reporterAlias: String = "Warga",
+    val reportType: String = HazardType.MACET_PADAT.name,
+    val title: String = "",
+    val description: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val status: String = "ACTIVE",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun toRoadHazardDoc(): RoadHazardDoc = RoadHazardDoc(
+        id = "tr_$id",
+        userId = userId,
+        reporterAlias = reporterAlias,
+        hazardType = reportType,
+        title = title,
+        description = description,
+        roadScope = RoadScope.SEMUA.name,
+        severity = when (reportType) {
+            HazardType.KECELAKAAN.name, HazardType.MACET_PADAT.name, HazardType.BANJIR_ROB.name -> 3L
+            else -> 2L
+        },
+        latitude = latitude,
+        longitude = longitude,
+        status = status,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+}
 
 @Keep
 @IgnoreExtraProperties

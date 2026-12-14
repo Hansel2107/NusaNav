@@ -233,4 +233,69 @@ class ExampleRobolectricTest {
         val enStrings = nusaStringsFor(AppLanguage.EN)
         assertEquals("2 hr", enStrings.formatEtaDuration(120 * 60.0))
     }
+
+    @Test
+    fun `overpass query builder and 15m deduplication preserve multiple branches`() {
+        val regex = NusaNetworkRepository.keywordToOverpassRegex("Minimarket")
+        assertTrue(regex.contains("convenience|supermarket", ignoreCase = true))
+
+        val ql = NusaNetworkRepository.buildOverpassPoiQuery(
+            keyword = "Indomaret",
+            lat = -6.20188,
+            lon = 106.78152,
+            radiusMeters = 4000,
+        )
+        assertTrue(ql.contains("out center 60;"))
+        assertTrue(ql.contains("""node["name"~"""))
+        assertTrue(ql.contains("""way["brand"~"""))
+        assertTrue(ql.contains("around:4000,-6.20188,106.78152"))
+
+        val origin = GeoPoint(-6.20188, 106.78152)
+        val branchA = com.example.data.SearchSuggestion(
+            id = "a",
+            title = "Indomaret Kemanggisan",
+            subtitle = "Jl. Kebon Jeruk",
+            latitude = -6.20200,
+            longitude = 106.78200,
+            category = "Convenience",
+        )
+        val branchADup = branchA.copy(id = "a_dup", latitude = -6.20204, longitude = 106.78203)
+        val branchB = branchA.copy(
+            id = "b",
+            title = "Indomaret Rawa Belong",
+            latitude = -6.20550,
+            longitude = 106.78450,
+        )
+
+        val deduped = NusaNetworkRepository.deduplicateByRadius(
+            items = listOf(branchA, branchADup, branchB),
+            origin = origin,
+            minMeters = 15.0,
+        )
+        assertEquals(2, deduped.size)
+        assertNotNull(deduped.first().distanceMeters)
+    }
+
+    @Test
+    fun `traffic report converts to road hazard doc and walking profile uses walking`() {
+        assertEquals("walking", com.example.data.VehicleMode.JALAN_KAKI.osrmProfile)
+
+        val report = com.example.data.TrafficReportDoc(
+            id = "rep_123",
+            userId = "uid_1",
+            reporterAlias = "Budi",
+            reportType = com.example.data.HazardType.KECELAKAAN.name,
+            title = "Kecelakaan di Tol",
+            description = "Lajur kanan padat",
+            latitude = -6.21,
+            longitude = 106.82,
+            status = "ACTIVE",
+        )
+        val hazard = report.toRoadHazardDoc()
+        assertEquals("tr_rep_123", hazard.id)
+        assertEquals("uid_1", hazard.userId)
+        assertEquals(com.example.data.HazardType.KECELAKAAN.name, hazard.hazardType)
+        assertEquals(3L, hazard.severity)
+        assertEquals("ACTIVE", hazard.status)
+    }
 }

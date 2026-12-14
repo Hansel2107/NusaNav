@@ -200,6 +200,7 @@ private fun NusaNavRoot(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val pois by viewModel.pois.collectAsStateWithLifecycle()
     val hazardsState by viewModel.hazardsState.collectAsStateWithLifecycle()
     val parkingSpotsState by viewModel.parkingSpotsState.collectAsStateWithLifecycle()
@@ -434,14 +435,20 @@ private fun NusaNavRoot(
                             MapExplorerScreen(
                                 uiState = uiState,
                                 preferences = preferences,
+                                searchHistory = searchHistory,
                                 hazardsState = hazardsState,
                                 offlineHelper = offlineHelper,
                                 onSearchQueryChange = viewModel::onSearchQueryChanged,
                                 onSubmitSearch = viewModel::submitSearch,
                                 onClearSearch = viewModel::clearSearch,
+                                onClearSearchHistory = viewModel::clearSearchHistory,
                                 onSelectSuggestion = viewModel::onSelectSearchSuggestion,
+                                onSelectSearchPin = viewModel::selectPinFromMapOrList,
+                                onSearchCategory = viewModel::searchCategoryOnMap,
+                                onSearchThisArea = viewModel::searchInCurrentArea,
                                 onMapCenterChanged = viewModel::onMapCenterMoved,
                                 onUserGestureMove = viewModel::onUserPannedMap,
+                                onRecenterNavCamera = viewModel::recenterNavigationCamera,
                                 onMapLongClick = viewModel::onMapLongClick,
                                 onDismissReversePin = viewModel::dismissReversePin,
                                 onRouteToPoint = { name, sub, pt ->
@@ -480,11 +487,8 @@ private fun NusaNavRoot(
                                         }
                                     }
                                 },
-                                onRefreshCategoryToDirectory = { cat ->
-                                    viewModel.refreshNearbyPois(cat)
-                                    navigateTo(NusaRoutes.DIREKTORI)
-                                },
                                 onQuickReportHazard = viewModel::reportHazard,
+                                onQuickTrafficReport = viewModel::reportQuickTrafficIncident,
                                 onUpdateOfflineRegions = viewModel::updateOfflineRegions,
                                 onUpdateOfflineProgress = viewModel::updateOfflineProgress,
                                 onFocusCamera = viewModel::focusCameraOn,

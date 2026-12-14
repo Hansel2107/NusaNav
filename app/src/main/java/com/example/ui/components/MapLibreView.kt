@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Bundle
 import androidx.compose.runtime.Composable
@@ -22,19 +23,23 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.GeoPoint
+import com.example.data.HazardType
 import com.example.data.MapVisualMode
 import com.example.data.RoadHazardDoc
 import com.example.data.RouteOption
-import com.example.data.TrafficLevel
+import com.example.data.SearchSuggestion
 import com.example.data.VehicleMode
+import com.example.ui.MapBoundsCommand
 import com.example.ui.MapCameraCommand
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
@@ -113,20 +118,48 @@ object NusaMapStyles {
     }
 
     private fun ensureOverlayLayers(style: Style) {
+        val styleFontStack: Array<String>? = runCatching {
+            style.layers.filterIsInstance<SymbolLayer>()
+                .firstOrNull { !it.textFont.isNull && it.textFont.value?.isNotEmpty() == true }
+                ?.textFont?.value
+        }.getOrNull()
+
+        if (style.getSource("nusanav-alt-routes-source") == null) {
+            style.addSource(GeoJsonSource("nusanav-alt-routes-source", FeatureCollection.fromFeatures(emptyList())))
+            style.addLayer(
+                LineLayer("nusanav-alt-route-casing", "nusanav-alt-routes-source").withProperties(
+                    PropertyFactory.lineColor("#475569"),
+                    PropertyFactory.lineWidth(7.5f),
+                    PropertyFactory.lineOpacity(0.85f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+            style.addLayer(
+                LineLayer("nusanav-alt-route-layer", "nusanav-alt-routes-source").withProperties(
+                    PropertyFactory.lineColor("#94A3B8"),
+                    PropertyFactory.lineWidth(5f),
+                    PropertyFactory.lineOpacity(0.92f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                ),
+            )
+        }
+
         if (style.getSource("nusanav-route-source") == null) {
             style.addSource(GeoJsonSource("nusanav-route-source", FeatureCollection.fromFeatures(emptyList())))
             style.addLayer(
                 LineLayer("nusanav-route-casing", "nusanav-route-source").withProperties(
-                    PropertyFactory.lineColor("#0A2540"),
-                    PropertyFactory.lineWidth(9f),
+                    PropertyFactory.lineColor("#1E3A8A"),
+                    PropertyFactory.lineWidth(10f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 ),
             )
             style.addLayer(
                 LineLayer("nusanav-route-layer", "nusanav-route-source").withProperties(
-                    PropertyFactory.lineColor("#38BDF8"),
-                    PropertyFactory.lineWidth(5.5f),
+                    PropertyFactory.lineColor("#2563EB"),
+                    PropertyFactory.lineWidth(6.5f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 ),
@@ -135,14 +168,98 @@ object NusaMapStyles {
 
         if (style.getSource("nusanav-hazards-source") == null) {
             style.addSource(GeoJsonSource("nusanav-hazards-source", FeatureCollection.fromFeatures(emptyList())))
+            val hazardColorExpr = Expression.match(
+                Expression.get("hazardType"),
+                Expression.literal("#EF4444"),
+                Expression.stop(HazardType.MACET_PADAT.name, Expression.literal("#EF4444")),
+                Expression.stop(HazardType.KECELAKAAN.name, Expression.literal("#F97316")),
+                Expression.stop(HazardType.JALAN_RUSAK.name, Expression.literal("#EAB308")),
+                Expression.stop(HazardType.BANJIR_ROB.name, Expression.literal("#3B82F6")),
+                Expression.stop(HazardType.PENUTUPAN_RAZIA.name, Expression.literal("#A855F7")),
+                Expression.stop(HazardType.HAJATAN_PASAR.name, Expression.literal("#D97706")),
+            )
             style.addLayer(
                 CircleLayer("nusanav-hazards-layer", "nusanav-hazards-source").withProperties(
-                    PropertyFactory.circleRadius(9f),
-                    PropertyFactory.circleColor("#EF4444"),
+                    PropertyFactory.circleRadius(10.5f),
+                    PropertyFactory.circleColor(hazardColorExpr),
                     PropertyFactory.circleStrokeColor("#FFFFFF"),
                     PropertyFactory.circleStrokeWidth(2.5f),
                 ),
             )
+            if (styleFontStack != null) {
+                style.addLayer(
+                    SymbolLayer("nusanav-hazards-symbol", "nusanav-hazards-source").withProperties(
+                        PropertyFactory.textField("!"),
+                        PropertyFactory.textFont(styleFontStack),
+                        PropertyFactory.textSize(12f),
+                        PropertyFactory.textColor("#FFFFFF"),
+                        PropertyFactory.textAllowOverlap(true),
+                        PropertyFactory.textIgnorePlacement(true),
+                    ),
+                )
+            }
+        }
+
+        if (style.getSource("nusanav-search-pins-source") == null) {
+            style.addSource(GeoJsonSource("nusanav-search-pins-source", FeatureCollection.fromFeatures(emptyList())))
+            style.addLayer(
+                CircleLayer("nusanav-search-pins-layer", "nusanav-search-pins-source").withProperties(
+                    PropertyFactory.circleRadius(8.5f),
+                    PropertyFactory.circleColor("#E11D48"),
+                    PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeWidth(2.5f),
+                ),
+            )
+            val labelLayer = SymbolLayer("nusanav-search-pins-label", "nusanav-search-pins-source").withProperties(
+                PropertyFactory.textField(Expression.get("title")),
+                PropertyFactory.textSize(11.5f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.35f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor("#1E293B"),
+                PropertyFactory.textHaloColor("#FFFFFF"),
+                PropertyFactory.textHaloWidth(1.6f),
+                PropertyFactory.textMaxWidth(10f),
+                PropertyFactory.textOptional(true),
+            )
+            if (styleFontStack != null) {
+                labelLayer.withProperties(PropertyFactory.textFont(styleFontStack))
+            }
+            style.addLayer(labelLayer)
+        }
+
+        if (style.getSource("nusanav-selected-pin-source") == null) {
+            style.addSource(GeoJsonSource("nusanav-selected-pin-source", FeatureCollection.fromFeatures(emptyList())))
+            style.addLayer(
+                CircleLayer("nusanav-selected-pin-halo", "nusanav-selected-pin-source").withProperties(
+                    PropertyFactory.circleRadius(19f),
+                    PropertyFactory.circleColor("#2563EB"),
+                    PropertyFactory.circleOpacity(0.24f),
+                ),
+            )
+            style.addLayer(
+                CircleLayer("nusanav-selected-pin-layer", "nusanav-selected-pin-source").withProperties(
+                    PropertyFactory.circleRadius(12f),
+                    PropertyFactory.circleColor("#F97316"),
+                    PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeWidth(3.2f),
+                ),
+            )
+            val selectedLabel = SymbolLayer("nusanav-selected-pin-label", "nusanav-selected-pin-source").withProperties(
+                PropertyFactory.textField(Expression.get("title")),
+                PropertyFactory.textSize(13f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor("#0F172A"),
+                PropertyFactory.textHaloColor("#FFFFFF"),
+                PropertyFactory.textHaloWidth(2f),
+                PropertyFactory.textMaxWidth(12f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textOptional(true),
+            )
+            if (styleFontStack != null) {
+                selectedLabel.withProperties(PropertyFactory.textFont(styleFontStack))
+            }
+            style.addLayer(selectedLabel)
         }
 
         if (style.getSource("nusanav-dest-source") == null) {
@@ -150,7 +267,7 @@ object NusaMapStyles {
             style.addLayer(
                 CircleLayer("nusanav-dest-layer", "nusanav-dest-source").withProperties(
                     PropertyFactory.circleRadius(10f),
-                    PropertyFactory.circleColor("#F59E0B"),
+                    PropertyFactory.circleColor("#2563EB"),
                     PropertyFactory.circleStrokeColor("#FFFFFF"),
                     PropertyFactory.circleStrokeWidth(3f),
                 ),
@@ -364,8 +481,12 @@ fun NusaMapView(
     tilt3dEnabled: Boolean,
     northUpLockEnabled: Boolean,
     showTrafficOverlay: Boolean,
+    allRoutes: List<RouteOption> = emptyList(),
+    selectedRouteIndex: Int = 0,
     activeRoute: RouteOption?,
     hazards: List<RoadHazardDoc>,
+    searchPins: List<SearchSuggestion> = emptyList(),
+    selectedSearchPlace: SearchSuggestion? = null,
     userLocation: GeoPoint?,
     userBearing: Float = 0f,
     isNavigating: Boolean = false,
@@ -373,7 +494,10 @@ fun NusaMapView(
     vehicleMode: VehicleMode = VehicleMode.MOBIL,
     destinationPin: GeoPoint?,
     cameraCommand: MapCameraCommand?,
+    boundsFitCommand: MapBoundsCommand? = null,
     resetNorthNonce: Int = 0,
+    onSelectSearchPin: (SearchSuggestion) -> Unit = {},
+    onSelectRouteIndex: (Int) -> Unit = {},
     onBearingChanged: (Float) -> Unit = {},
     onCenterChanged: (GeoPoint) -> Unit,
     onUserGestureMove: () -> Unit = {},
@@ -385,6 +509,9 @@ fun NusaMapView(
     val latestCenterChanged by rememberUpdatedState(onCenterChanged)
     val latestBearingChanged by rememberUpdatedState(onBearingChanged)
     val latestUserGestureMove by rememberUpdatedState(onUserGestureMove)
+    val latestSearchPins by rememberUpdatedState(searchPins)
+    val latestOnSelectSearchPin by rememberUpdatedState(onSelectSearchPin)
+    val latestOnSelectRouteIndex by rememberUpdatedState(onSelectRouteIndex)
 
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var currentStyle by remember { mutableStateOf<Style?>(null) }
@@ -404,6 +531,41 @@ fun NusaMapView(
                 isTiltGesturesEnabled = true
                 isZoomGesturesEnabled = true
                 isScrollGesturesEnabled = true
+            }
+
+            map.addOnMapClickListener { latLng ->
+                val screenPt = map.projection.toScreenLocation(latLng)
+                val hitRect = RectF(screenPt.x - 32f, screenPt.y - 32f, screenPt.x + 32f, screenPt.y + 32f)
+
+                val pinFeatures = map.queryRenderedFeatures(
+                    hitRect,
+                    "nusanav-search-pins-layer",
+                    "nusanav-search-pins-label",
+                    "nusanav-selected-pin-layer",
+                )
+                val tappedPinId = pinFeatures.firstOrNull()?.getStringProperty("pinId")
+                if (!tappedPinId.isNullOrBlank()) {
+                    val matched = latestSearchPins.firstOrNull { it.id == tappedPinId }
+                    if (matched != null) {
+                        latestOnSelectSearchPin(matched)
+                        return@addOnMapClickListener true
+                    }
+                }
+
+                val routeFeatures = map.queryRenderedFeatures(
+                    hitRect,
+                    "nusanav-alt-route-layer",
+                    "nusanav-alt-route-casing",
+                )
+                val tappedRouteIdx = routeFeatures.firstOrNull()
+                    ?.takeIf { it.hasProperty("routeIndex") }
+                    ?.getNumberProperty("routeIndex")
+                    ?.toInt()
+                if (tappedRouteIdx != null) {
+                    latestOnSelectRouteIndex(tappedRouteIdx)
+                    return@addOnMapClickListener true
+                }
+                false
             }
 
             map.addOnMapLongClickListener { latLng ->
@@ -494,11 +656,46 @@ fun NusaMapView(
         map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
     }
 
-    // Sync route, hazards, destination pin, and directional user navigation puck onto MapLibre style layers
+    // Fit camera to LatLngBounds after multi-point search
+    LaunchedEffect(mapLibreMap, boundsFitCommand?.nonce) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        val cmd = boundsFitCommand ?: return@LaunchedEffect
+        val pts = cmd.points.distinctBy { "%.5f,%.5f".format(it.latitude, it.longitude) }
+        if (pts.isEmpty()) return@LaunchedEffect
+        if (pts.size == 1 || androidMapView.width <= 0 || androidMapView.height <= 0) {
+            val pos = CameraPosition.Builder()
+                .target(LatLng(pts.first().latitude, pts.first().longitude))
+                .zoom(15.2)
+                .build()
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
+            return@LaunchedEffect
+        }
+        runCatching {
+            val builder = LatLngBounds.Builder()
+            pts.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
+            val bounds = builder.build()
+            if (bounds.latitudeSpan < 0.0005 && bounds.longitudeSpan < 0.0005) {
+                val center = bounds.center
+                val pos = CameraPosition.Builder().target(center).zoom(15.8).build()
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
+            } else {
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngBounds(bounds, 100, 250, 100, 300),
+                    650,
+                )
+            }
+        }
+    }
+
+    // Sync active & alternative routes, search pins, Waze hazards, destination pin, and user puck
     LaunchedEffect(
         currentStyle,
+        allRoutes,
+        selectedRouteIndex,
         activeRoute,
         hazards,
+        searchPins,
+        selectedSearchPlace,
         userLocation,
         userBearing,
         isNavigating,
@@ -506,25 +703,30 @@ fun NusaMapView(
         vehicleMode,
         destinationPin,
         showTrafficOverlay,
+        autoDark,
+        visualMode,
     ) {
         val style = currentStyle ?: return@LaunchedEffect
+
+        val altRouteSource = style.getSourceAs<GeoJsonSource>("nusanav-alt-routes-source")
+        if (altRouteSource != null) {
+            val altFeatures = allRoutes.mapIndexedNotNull { idx, route ->
+                if (idx == selectedRouteIndex || route.points.size < 2) return@mapIndexedNotNull null
+                val linePts = route.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                Feature.fromGeometry(LineString.fromLngLats(linePts)).apply {
+                    addNumberProperty("routeIndex", idx)
+                }
+            }
+            altRouteSource.setGeoJson(FeatureCollection.fromFeatures(altFeatures))
+        }
 
         val routeSource = style.getSourceAs<GeoJsonSource>("nusanav-route-source")
         if (routeSource != null) {
             if (activeRoute != null && activeRoute.points.size >= 2) {
                 val linePts = activeRoute.points.map { Point.fromLngLat(it.longitude, it.latitude) }
                 routeSource.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(linePts))))
-                val routeColor = if (showTrafficOverlay) {
-                    when (activeRoute.trafficSummary) {
-                        TrafficLevel.LANCAR -> "#10B981"
-                        TrafficLevel.PADAT_MERAYAP -> "#F59E0B"
-                        TrafficLevel.MACET -> "#EF4444"
-                    }
-                } else {
-                    "#38BDF8"
-                }
                 style.getLayerAs<LineLayer>("nusanav-route-layer")?.setProperties(
-                    PropertyFactory.lineColor(routeColor),
+                    PropertyFactory.lineColor("#2563EB"),
                 )
             } else {
                 routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
@@ -535,7 +737,10 @@ fun NusaMapView(
         if (hazardsSource != null) {
             val features = if (showTrafficOverlay) {
                 hazards.map { h ->
-                    Feature.fromGeometry(Point.fromLngLat(h.longitude, h.latitude))
+                    Feature.fromGeometry(Point.fromLngLat(h.longitude, h.latitude)).apply {
+                        addStringProperty("hazardType", h.hazardType)
+                        addStringProperty("title", h.title)
+                    }
                 }
             } else {
                 emptyList()
@@ -543,11 +748,52 @@ fun NusaMapView(
             hazardsSource.setGeoJson(FeatureCollection.fromFeatures(features))
         }
 
+        val isDarkLabel = autoDark || visualMode == MapVisualMode.DARK || visualMode == MapVisualMode.SATELLITE
+        val labelTextColor = if (isDarkLabel) "#F8FAFC" else "#0F172A"
+        val labelHaloColor = if (isDarkLabel) "#0F172A" else "#FFFFFF"
+
+        val searchPinsSource = style.getSourceAs<GeoJsonSource>("nusanav-search-pins-source")
+        if (searchPinsSource != null) {
+            val unselectedFeatures = searchPins
+                .filter { it.id != selectedSearchPlace?.id }
+                .map { pin ->
+                    Feature.fromGeometry(Point.fromLngLat(pin.longitude, pin.latitude)).apply {
+                        addStringProperty("pinId", pin.id)
+                        addStringProperty("title", pin.title.take(26))
+                    }
+                }
+            searchPinsSource.setGeoJson(FeatureCollection.fromFeatures(unselectedFeatures))
+            style.getLayerAs<SymbolLayer>("nusanav-search-pins-label")?.setProperties(
+                PropertyFactory.textColor(labelTextColor),
+                PropertyFactory.textHaloColor(labelHaloColor),
+            )
+        }
+
+        val selectedPinSource = style.getSourceAs<GeoJsonSource>("nusanav-selected-pin-source")
+        if (selectedPinSource != null) {
+            val features = selectedSearchPlace?.let { sel ->
+                listOf(
+                    Feature.fromGeometry(Point.fromLngLat(sel.longitude, sel.latitude)).apply {
+                        addStringProperty("pinId", sel.id)
+                        addStringProperty("title", sel.title.take(28))
+                    },
+                )
+            } ?: emptyList()
+            selectedPinSource.setGeoJson(FeatureCollection.fromFeatures(features))
+            style.getLayerAs<SymbolLayer>("nusanav-selected-pin-label")?.setProperties(
+                PropertyFactory.textColor(labelTextColor),
+                PropertyFactory.textHaloColor(labelHaloColor),
+            )
+        }
+
         val destSource = style.getSourceAs<GeoJsonSource>("nusanav-dest-source")
         if (destSource != null) {
-            val features = destinationPin?.let {
-                listOf(Feature.fromGeometry(Point.fromLngLat(it.longitude, it.latitude)))
-            } ?: emptyList()
+            val showSimpleDest = destinationPin != null && selectedSearchPlace == null
+            val features = if (showSimpleDest) {
+                listOf(Feature.fromGeometry(Point.fromLngLat(destinationPin!!.longitude, destinationPin.latitude)))
+            } else {
+                emptyList()
+            }
             destSource.setGeoJson(FeatureCollection.fromFeatures(features))
         }
 

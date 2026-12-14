@@ -13,9 +13,12 @@ import com.example.data.MapVisualMode
 import com.example.data.NavThemePreference
 import com.example.data.NusaPreferences
 import com.example.data.RoadWidthFilter
+import com.example.data.SearchSuggestion
 import com.example.data.VehicleMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.nusaPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "nusanav_prefs")
 
@@ -39,6 +42,7 @@ class NusaPreferencesRepository(private val context: Context) {
         val SHOW_SPEEDOMETER = booleanPreferencesKey("show_speedometer")
         val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val SEARCH_HISTORY = stringPreferencesKey("search_history_json")
     }
 
     val preferencesFlow: Flow<NusaPreferences> = context.nusaPrefsDataStore.data.map { prefs ->
@@ -133,6 +137,62 @@ class NusaPreferencesRepository(private val context: Context) {
 
     suspend fun resetToDefaults() {
         context.nusaPrefsDataStore.edit { it.clear() }
+    }
+
+    val searchHistoryFlow: Flow<List<SearchSuggestion>> = context.nusaPrefsDataStore.data.map { prefs ->
+        parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY])
+    }
+
+    suspend fun addSearchHistory(item: SearchSuggestion) {
+        context.nusaPrefsDataStore.edit { prefs ->
+            val current = parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY]).toMutableList()
+            current.removeAll { it.title.equals(item.title, ignoreCase = true) }
+            current.add(0, item.copy(distanceMeters = null))
+            val trimmed = current.take(8)
+            val arr = JSONArray()
+            trimmed.forEach { s ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("title", s.title)
+                        put("subtitle", s.subtitle)
+                        put("lat", s.latitude)
+                        put("lon", s.longitude)
+                        put("cat", s.category)
+                    },
+                )
+            }
+            prefs[Keys.SEARCH_HISTORY] = arr.toString()
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        context.nusaPrefsDataStore.edit { it.remove(Keys.SEARCH_HISTORY) }
+    }
+
+    private fun parseSearchHistoryJson(raw: String?): List<SearchSuggestion> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").takeIf { it.isNotBlank() } ?: continue
+                    add(
+                        SearchSuggestion(
+                            id = obj.optString("id").ifBlank { "hist_$i" },
+                            title = title,
+                            subtitle = obj.optString("subtitle"),
+                            latitude = obj.optDouble("lat"),
+                            longitude = obj.optDouble("lon"),
+                            category = obj.optString("cat").ifBlank { "Riwayat" },
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private inline fun <reified T : Enum<T>> enumByName(raw: String?, fallback: T): T {

@@ -62,11 +62,23 @@ service cloud.firestore {
     function isValidRoadHazard(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.reporterAlias is string && data.reporterAlias.size() >= 1 && data.reporterAlias.size() <= 50 &&
-             data.hazardType in ['BANJIR_ROB', 'HAJATAN_PASAR', 'JALAN_RUSAK', 'MACET_PADAT'] &&
+             data.hazardType in ['BANJIR_ROB', 'HAJATAN_PASAR', 'JALAN_RUSAK', 'MACET_PADAT', 'KECELAKAAN', 'PENUTUPAN_RAZIA'] &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
              data.description is string && data.description.size() <= 300 &&
              data.roadScope in ['SEMUA', 'RODA_DUA', 'MOBIL_SUV'] &&
              data.severity is int && data.severity >= 1 && data.severity <= 3 &&
+             isValidLatLon(data.latitude, data.longitude) &&
+             data.status in ['ACTIVE', 'RESOLVED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTrafficReport(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.reporterAlias is string && data.reporterAlias.size() >= 1 && data.reporterAlias.size() <= 50 &&
+             data.reportType in ['BANJIR_ROB', 'HAJATAN_PASAR', 'JALAN_RUSAK', 'MACET_PADAT', 'KECELAKAAN', 'PENUTUPAN_RAZIA'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() <= 300 &&
              isValidLatLon(data.latitude, data.longitude) &&
              data.status in ['ACTIVE', 'RESOLVED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -177,6 +189,30 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'severity', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(hazardId) && existing().userId == request.auth.uid;
+    }
+
+    match /traffic_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId);
+      allow list: if isSignedIn() && resource.data.status == 'ACTIVE';
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().keys().hasAll(['userId', 'reporterAlias', 'reportType', 'title', 'description', 'latitude', 'longitude', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'reporterAlias', 'reportType', 'title', 'description', 'latitude', 'longitude', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidTrafficReport(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       existing().userId == request.auth.uid &&
+                       existing().status != 'RESOLVED' &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTrafficReport(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
     }
 
     match /poi_reviews/{reviewId} {

@@ -37,6 +37,24 @@ data class NusaExtraStrings(
     val signInTitle: String,
     val coordTitleFmt: String,
     val hourShort: String,
+    val hazardAccident: String,
+    val hazardClosure: String,
+    val catMinimarket: String,
+    val catCoffeeFood: String,
+    val catAtm: String,
+    val catMosque: String,
+    val catWorkshop: String,
+    val searchThisAreaBtn: String,
+    val recenterBtn: String,
+    val recentSearchesTitle: String,
+    val clearHistoryBtn: String,
+    val etaArrivalFmt: String,
+    val endRouteBtn: String,
+    val quickReportBtn: String,
+    val quickReportSheetTitle: String,
+    val quickReportSentMsg: String,
+    val foundPinsCountFmt: String,
+    val tapPinHint: String,
 )
 
 @Immutable
@@ -308,6 +326,24 @@ data class NusaStrings(
     val signInTitle: String get() = extra.signInTitle
     val coordTitleFmt: String get() = extra.coordTitleFmt
     val hourShort: String get() = extra.hourShort
+    val hazardAccident: String get() = extra.hazardAccident
+    val hazardClosure: String get() = extra.hazardClosure
+    val catMinimarket: String get() = extra.catMinimarket
+    val catCoffeeFood: String get() = extra.catCoffeeFood
+    val catAtm: String get() = extra.catAtm
+    val catMosque: String get() = extra.catMosque
+    val catWorkshop: String get() = extra.catWorkshop
+    val searchThisAreaBtn: String get() = extra.searchThisAreaBtn
+    val recenterBtn: String get() = extra.recenterBtn
+    val recentSearchesTitle: String get() = extra.recentSearchesTitle
+    val clearHistoryBtn: String get() = extra.clearHistoryBtn
+    val etaArrivalFmt: String get() = extra.etaArrivalFmt
+    val endRouteBtn: String get() = extra.endRouteBtn
+    val quickReportBtn: String get() = extra.quickReportBtn
+    val quickReportSheetTitle: String get() = extra.quickReportSheetTitle
+    val quickReportSentMsg: String get() = extra.quickReportSentMsg
+    val foundPinsCountFmt: String get() = extra.foundPinsCountFmt
+    val tapPinHint: String get() = extra.tapPinHint
 
     fun formatEtaDuration(totalSeconds: Double): String {
         val totalMinutes = kotlin.math.round(totalSeconds / 60.0).toInt().coerceAtLeast(1)
@@ -348,6 +384,8 @@ data class NusaStrings(
         HazardType.HAJATAN_PASAR -> hazardMarket
         HazardType.JALAN_RUSAK -> hazardDamaged
         HazardType.MACET_PADAT -> hazardGridlock
+        HazardType.KECELAKAAN -> hazardAccident
+        HazardType.PENUTUPAN_RAZIA -> hazardClosure
     }
 
     fun roadScopeLabel(scope: RoadScope): String = when (scope) {
