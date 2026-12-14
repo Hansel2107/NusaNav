@@ -243,6 +243,47 @@ object NusaMapStyles {
         }
 
         runCatching {
+            if (style.getSource("nusanav-landmarks-source") == null) {
+                style.addSource(GeoJsonSource("nusanav-landmarks-source", FeatureCollection.fromFeatures(emptyList())))
+                val landmarkColorExpr = Expression.match(
+                    Expression.get("category"),
+                    Expression.color(0xFF64748B.toInt()),
+                    Expression.stop("FOOD_DRINK", Expression.color(0xFFF97316.toInt())),
+                    Expression.stop("SHOPPING", Expression.color(0xFF2563EB.toInt())),
+                    Expression.stop("HEALTH", Expression.color(0xFFEF4444.toInt())),
+                    Expression.stop("LODGING_ENTERTAINMENT", Expression.color(0xFFD946EF.toInt())),
+                    Expression.stop("PARK_SPORT", Expression.color(0xFF16A34A.toInt())),
+                    Expression.stop("EDUCATION_CIVIC", Expression.color(0xFF64748B.toInt())),
+                )
+                style.addLayer(
+                    CircleLayer("nusanav-landmarks-circle", "nusanav-landmarks-source").withProperties(
+                        PropertyFactory.circleRadius(5.5f),
+                        PropertyFactory.circleColor(landmarkColorExpr),
+                        PropertyFactory.circleStrokeColor("#FFFFFF"),
+                        PropertyFactory.circleStrokeWidth(1.5f),
+                    ),
+                )
+                runCatching {
+                    style.addLayer(
+                        SymbolLayer("nusanav-landmarks-symbol", "nusanav-landmarks-source").withProperties(
+                            PropertyFactory.textField(Expression.get("title")),
+                            PropertyFactory.textFont(styleFontStack),
+                            PropertyFactory.textSize(11f),
+                            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_LEFT),
+                            PropertyFactory.textOffset(arrayOf(1.1f, 0f)),
+                            PropertyFactory.textColor("#1E293B"),
+                            PropertyFactory.textHaloColor("#FFFFFF"),
+                            PropertyFactory.textHaloWidth(2.0f),
+                            PropertyFactory.textAllowOverlap(false),
+                            PropertyFactory.iconAllowOverlap(false),
+                            PropertyFactory.textOptional(true),
+                        ),
+                    )
+                }
+            }
+        }
+
+        runCatching {
             if (style.getSource("nusanav-selected-pin-source") == null) {
                 style.addSource(GeoJsonSource("nusanav-selected-pin-source", FeatureCollection.fromFeatures(emptyList())))
                 style.addLayer(
@@ -516,10 +557,12 @@ fun NusaMapView(
     userSpeedKmh: Float? = null,
     vehicleMode: VehicleMode = VehicleMode.MOBIL,
     destinationPin: GeoPoint?,
+    poiLandmarks: List<com.example.data.PoiLandmark> = emptyList(),
     cameraCommand: MapCameraCommand?,
     boundsFitCommand: MapBoundsCommand? = null,
     resetNorthNonce: Int = 0,
     onSelectSearchPin: (SearchSuggestion) -> Unit = {},
+    onSelectLandmark: (com.example.data.PoiLandmark) -> Unit = {},
     onSelectRouteIndex: (Int) -> Unit = {},
     onBearingChanged: (Float) -> Unit = {},
     onCenterChanged: (GeoPoint) -> Unit,
@@ -533,7 +576,9 @@ fun NusaMapView(
     val latestBearingChanged by rememberUpdatedState(onBearingChanged)
     val latestUserGestureMove by rememberUpdatedState(onUserGestureMove)
     val latestSearchPins by rememberUpdatedState(searchPins)
+    val latestPoiLandmarks by rememberUpdatedState(poiLandmarks)
     val latestOnSelectSearchPin by rememberUpdatedState(onSelectSearchPin)
+    val latestOnSelectLandmark by rememberUpdatedState(onSelectLandmark)
     val latestOnSelectRouteIndex by rememberUpdatedState(onSelectRouteIndex)
 
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -585,6 +630,20 @@ fun NusaMapView(
                         val matched = latestSearchPins.firstOrNull { it.id == tappedPinId }
                         if (matched != null) {
                             latestOnSelectSearchPin(matched)
+                            return@runCatching true
+                        }
+                    }
+
+                    val landmarkFeatures = map.queryRenderedFeatures(
+                        hitRect,
+                        "nusanav-landmarks-symbol",
+                        "nusanav-landmarks-circle",
+                    )
+                    val tappedLandmarkId = landmarkFeatures.firstOrNull()?.getStringProperty("landmarkId")
+                    if (!tappedLandmarkId.isNullOrBlank()) {
+                        val matched = latestPoiLandmarks.firstOrNull { it.id == tappedLandmarkId }
+                        if (matched != null) {
+                            latestOnSelectLandmark(matched)
                             return@runCatching true
                         }
                     }
@@ -764,6 +823,7 @@ fun NusaMapView(
         userSpeedKmh,
         vehicleMode,
         destinationPin,
+        poiLandmarks,
         showTrafficOverlay,
         autoDark,
         visualMode,
@@ -815,6 +875,20 @@ fun NusaMapView(
                     emptyList()
                 }
                 hazardsSource.setGeoJson(FeatureCollection.fromFeatures(features))
+            }
+        }
+
+        runCatching {
+            val landmarkSource = style.getSourceAs<GeoJsonSource>("nusanav-landmarks-source")
+            if (landmarkSource != null) {
+                val features = poiLandmarks.map { lm ->
+                    Feature.fromGeometry(Point.fromLngLat(lm.longitude, lm.latitude)).apply {
+                        addStringProperty("landmarkId", lm.id)
+                        addStringProperty("title", lm.title.take(30))
+                        addStringProperty("category", lm.category.name)
+                    }
+                }
+                landmarkSource.setGeoJson(FeatureCollection.fromFeatures(features))
             }
         }
 

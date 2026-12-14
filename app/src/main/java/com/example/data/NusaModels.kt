@@ -289,6 +289,25 @@ data class PoiReviewDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+enum class PoiCategory(val label: String, val hexColor: String) {
+    FOOD_DRINK("Kuliner & Kafe", "#F97316"),
+    SHOPPING("Belanja & Minimarket", "#2563EB"),
+    HEALTH("Kesehatan", "#EF4444"),
+    LODGING_ENTERTAINMENT("Hotel & Wisata", "#D946EF"),
+    PARK_SPORT("Taman & Olahraga", "#16A34A"),
+    EDUCATION_CIVIC("Pendidikan & Fasilitas", "#64748B"),
+}
+
+data class PoiLandmark(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val latitude: Double,
+    val longitude: Double,
+    val category: PoiCategory,
+    val distanceMeters: Double? = null,
+)
+
 object NusantaraPresets {
     val defaultOrigin = GeoPoint(-6.175392, 106.827153) // Monas, Jakarta
 

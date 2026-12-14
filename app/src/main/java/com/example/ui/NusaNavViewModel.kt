@@ -22,6 +22,7 @@ import com.example.data.RouteOption
 import com.example.data.SavedPlaceDoc
 import com.example.data.SearchSuggestion
 import com.example.data.VehicleMode
+import com.example.data.PoiLandmark
 import com.example.data.firebase.NusaFirestoreRepository
 import com.example.data.local.LocalPoiRepository
 import com.example.data.local.NusaPreferencesRepository
@@ -108,6 +109,8 @@ data class NusaNavUiState(
     val offlineRegions: List<OfflineRegionSummary> = emptyList(),
     val offlineDownloadPercent: Int? = null,
     val offlineDownloadName: String? = null,
+    val poiLandmarks: List<PoiLandmark> = emptyList(),
+    val isFetchingLandmarks: Boolean = false,
     val statusMessage: String? = null,
 )
 
@@ -207,6 +210,9 @@ class NusaNavViewModel(
     private var spoken50mStepIdx: Int = -1
     private var spokenArrivalRouteId: String? = null
 
+    private var landmarkLoadJob: Job? = null
+    private var lastLandmarkCenter: GeoPoint? = null
+
     init {
         viewModelScope.launch {
             localPoiRepo.ensureSeeded()
@@ -219,6 +225,27 @@ class NusaNavViewModel(
                     ecoRouting = preferences.value.ecoRoutingEnabled,
                 )
             }
+        }
+        loadNearbyPoiLandmarks(NusantaraPresets.defaultOrigin, force = true)
+    }
+
+    fun loadNearbyPoiLandmarks(center: GeoPoint, force: Boolean = false) {
+        val last = lastLandmarkCenter
+        if (!force && last != null && NusaNetworkRepository.haversineMeters(last, center) < 1500.0) {
+            return
+        }
+        landmarkLoadJob?.cancel()
+        landmarkLoadJob = viewModelScope.launch {
+            delay(800L) // debounce
+            lastLandmarkCenter = center
+            _uiState.update { it.copy(isFetchingLandmarks = true) }
+            networkRepo.fetchNearbyPoiLandmarks(center.latitude, center.longitude, 10000)
+                .onSuccess { landmarks ->
+                    _uiState.update { it.copy(poiLandmarks = landmarks, isFetchingLandmarks = false) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isFetchingLandmarks = false) }
+                }
         }
     }
 
@@ -254,6 +281,9 @@ class NusaNavViewModel(
                 mapCenter = center,
                 showSearchThisArea = if (movedEnough) true else state.showSearchThisArea,
             )
+        }
+        if (!_uiState.value.isNavigating) {
+            loadNearbyPoiLandmarks(center)
         }
     }
 
@@ -294,6 +324,10 @@ class NusaNavViewModel(
         bearingDeg: Float? = null,
     ) {
         val prefs = preferences.value
+        val wasNull = _uiState.value.userGpsLocation == null
+        if (wasNull) {
+            loadNearbyPoiLandmarks(location, force = true)
+        }
         _uiState.update { state ->
             val prevLoc = state.userGpsLocation
             val activeRoute = state.routes.getOrNull(state.selectedRouteIndex)

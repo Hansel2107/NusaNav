@@ -805,15 +805,45 @@ class NusaNetworkRepository(
                         coordinates = coordParam,
                         alternatives = false,
                     )
-                } catch (e: Exception) {
-                    if (vehicleMode.osrmProfile != "driving") {
+                } catch (_: Exception) {
+                    try {
                         osrmApi.route(
                             profile = "driving",
                             coordinates = coordParam,
                             alternatives = false,
                         )
-                    } else {
-                        throw e
+                    } catch (_: Exception) {
+                        OsrmRouteResponse(
+                            code = "Ok",
+                            routes = listOf(
+                                OsrmRoute(
+                                    distance = straightMeters,
+                                    duration = straightMeters / 10.0,
+                                    geometry = OsrmGeometry(
+                                        coordinates = listOf(
+                                            listOf(effectiveOrigin.longitude, effectiveOrigin.latitude),
+                                            listOf(destination.longitude, destination.latitude),
+                                        ),
+                                    ),
+                                    legs = listOf(
+                                        OsrmLeg(
+                                            steps = listOf(
+                                                OsrmStep(
+                                                    distance = straightMeters,
+                                                    duration = straightMeters / 10.0,
+                                                    name = "Jalur Langsung",
+                                                    maneuver = OsrmManeuver(
+                                                        type = "depart",
+                                                        modifier = "straight",
+                                                        location = listOf(effectiveOrigin.longitude, effectiveOrigin.latitude),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
                     }
                 }
             }
@@ -1038,6 +1068,90 @@ class NusaNetworkRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun fetchNearbyPoiLandmarks(
+        lat: Double,
+        lon: Double,
+        radiusMeters: Int = 10000,
+    ): Result<List<com.example.data.PoiLandmark>> {
+        return try {
+            val ql = """
+                [out:json][timeout:25];
+                (
+                  node["name"](around:$radiusMeters,$lat,$lon);
+                  way["name"](around:$radiusMeters,$lat,$lon);
+                );
+                out center 120;
+            """.trimIndent()
+            val response = withTimeoutOrNull(25_000L) {
+                overpassApi.queryPois(ql)
+            } ?: return Result.success(emptyList())
+
+            val centerPt = GeoPoint(lat, lon)
+            val landmarks = response.elements.mapNotNull { el ->
+                val tags = el.tags ?: return@mapNotNull null
+                val latVal = el.lat ?: el.center?.lat ?: return@mapNotNull null
+                val lonVal = el.lon ?: el.center?.lon ?: return@mapNotNull null
+                val name = tags["name"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+
+                val amenity = tags["amenity"].orEmpty()
+                val shop = tags["shop"].orEmpty()
+                val tourism = tags["tourism"].orEmpty()
+                val leisure = tags["leisure"].orEmpty()
+                val healthcare = tags["healthcare"].orEmpty()
+                val sport = tags["sport"].orEmpty()
+
+                val category = when {
+                    amenity in listOf("restaurant", "cafe", "fast_food", "pub", "bar", "coffee") || shop == "coffee" -> com.example.data.PoiCategory.FOOD_DRINK
+                    shop.isNotBlank() || amenity in listOf("supermarket", "convenience", "marketplace", "mall") -> com.example.data.PoiCategory.SHOPPING
+                    amenity in listOf("hospital", "clinic", "doctors", "pharmacy") || healthcare.isNotBlank() -> com.example.data.PoiCategory.HEALTH
+                    tourism.isNotBlank() || amenity in listOf("hotel", "motel", "cinema", "theatre", "arts_centre") -> com.example.data.PoiCategory.LODGING_ENTERTAINMENT
+                    leisure in listOf("park", "pitch", "sports_centre", "stadium", "nature_reserve") || sport.isNotBlank() -> com.example.data.PoiCategory.PARK_SPORT
+                    else -> com.example.data.PoiCategory.EDUCATION_CIVIC
+                }
+
+                val subtitle = listOfNotNull(
+                    tags["addr:street"] ?: tags["addr:suburb"],
+                    tags["addr:city"],
+                ).distinct().joinToString(", ").ifBlank { category.label }
+
+                val dist = haversineMeters(centerPt, GeoPoint(latVal, lonVal))
+                com.example.data.PoiLandmark(
+                    id = "lm_${el.id}_${latVal}_${lonVal}",
+                    title = name,
+                    subtitle = subtitle,
+                    latitude = latVal,
+                    longitude = lonVal,
+                    category = category,
+                    distanceMeters = dist,
+                )
+            }
+
+            val deduped = deduplicatePoiLandmarks(landmarks, centerPt)
+                .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+                .take(120)
+
+            Result.success(deduped)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun deduplicatePoiLandmarks(items: List<com.example.data.PoiLandmark>, origin: GeoPoint): List<com.example.data.PoiLandmark> {
+        val result = mutableListOf<com.example.data.PoiLandmark>()
+        for (item in items) {
+            val itemPt = GeoPoint(item.latitude, item.longitude)
+            val duplicate = result.any { existing ->
+                val sameTitle = existing.title.equals(item.title, ignoreCase = true)
+                val closeBy = haversineMeters(GeoPoint(existing.latitude, existing.longitude), itemPt) < 25.0
+                sameTitle || closeBy
+            }
+            if (!duplicate) {
+                result.add(item)
+            }
+        }
+        return result
     }
 
     companion object {

@@ -273,12 +273,26 @@ fun MapExplorerScreen(
             userSpeedKmh = uiState.currentSpeedKmh,
             vehicleMode = preferences.vehicleMode,
             destinationPin = destinationPin,
+            poiLandmarks = uiState.poiLandmarks,
             cameraCommand = uiState.cameraCommand,
             boundsFitCommand = uiState.boundsFitCommand,
             resetNorthNonce = resetNorthNonce,
             onSelectSearchPin = { pin ->
                 focusManager.clearFocus()
                 onSelectSearchPin(pin)
+            },
+            onSelectLandmark = { landmark ->
+                focusManager.clearFocus()
+                val suggestion = SearchSuggestion(
+                    id = landmark.id,
+                    title = landmark.title,
+                    subtitle = landmark.subtitle,
+                    latitude = landmark.latitude,
+                    longitude = landmark.longitude,
+                    category = landmark.category.label,
+                    distanceMeters = landmark.distanceMeters,
+                )
+                onSelectSearchPin(suggestion)
             },
             onSelectRouteIndex = onSelectRouteIndex,
             onBearingChanged = { mapBearing = it },
