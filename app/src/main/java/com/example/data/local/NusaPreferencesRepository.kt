@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.AppLanguage
@@ -16,9 +17,11 @@ import com.example.data.RoadWidthFilter
 import com.example.data.SearchSuggestion
 import com.example.data.VehicleMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 private val Context.nusaPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "nusanav_prefs")
 
@@ -45,7 +48,11 @@ class NusaPreferencesRepository(private val context: Context) {
         val SEARCH_HISTORY = stringPreferencesKey("search_history_json")
     }
 
-    val preferencesFlow: Flow<NusaPreferences> = context.nusaPrefsDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<NusaPreferences> = context.nusaPrefsDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
         NusaPreferences(
             mapVisualMode = enumByName(prefs[Keys.MAP_MODE], MapVisualMode.VECTOR),
             themePreference = enumByName(prefs[Keys.THEME_PREF], NavThemePreference.OTOMATIS_MALAM),
@@ -139,9 +146,13 @@ class NusaPreferencesRepository(private val context: Context) {
         context.nusaPrefsDataStore.edit { it.clear() }
     }
 
-    val searchHistoryFlow: Flow<List<SearchSuggestion>> = context.nusaPrefsDataStore.data.map { prefs ->
-        parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY])
-    }
+    val searchHistoryFlow: Flow<List<SearchSuggestion>> = context.nusaPrefsDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
+            parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY])
+        }
 
     suspend fun addSearchHistory(item: SearchSuggestion) {
         context.nusaPrefsDataStore.edit { prefs ->

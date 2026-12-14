@@ -298,4 +298,30 @@ class ExampleRobolectricTest {
         assertEquals(3L, hazard.severity)
         assertEquals("ACTIVE", hazard.status)
     }
+
+    @Test
+    fun `NusaNav core repositories and ViewModel initialize cleanly on startup`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val roomDb = com.example.data.local.NusaRoomDatabase.getInstance(context)
+        val localRepo = LocalPoiRepository(roomDb.cachedPoiDao(), roomDb.localUserStoreDao())
+        val prefsRepo = com.example.data.local.NusaPreferencesRepository(context)
+        val networkRepo = NusaNetworkRepository(context)
+
+        val vm = com.example.ui.NusaNavViewModel(
+            firestoreRepo = null,
+            networkRepo = networkRepo,
+            localPoiRepo = localRepo,
+            prefsRepo = prefsRepo,
+            currentUserId = "",
+            userDisplayName = "Pengguna",
+        )
+        assertNotNull(vm.uiState.value)
+        assertNotNull(vm.preferences.value)
+
+        vm.onSearchQueryChanged("Binus")
+        assertEquals("Binus", vm.uiState.value.searchQuery)
+        vm.clearSearch()
+        assertEquals("", vm.uiState.value.searchQuery)
+    }
 }
+

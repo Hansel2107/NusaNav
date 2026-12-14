@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -890,7 +890,7 @@ private fun SearchDropdownCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             LazyColumn {
-                items(items, key = { "${if (isHistory) "hist" else "sug"}_${it.id}" }) { suggestion ->
+                itemsIndexed(items, key = { index, item -> "${if (isHistory) "hist" else "sug"}_${item.id}_$index" }) { _, suggestion ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -985,7 +985,7 @@ private fun MultiPinResultsCarousel(
                 .fillMaxWidth()
                 .testTag("multi_pin_carousel"),
         ) {
-            items(pins, key = { it.id }) { pin ->
+            itemsIndexed(pins, key = { index, pin -> "${pin.id}_$index" }) { _, pin ->
                 val isSelected = pin.id == selectedPin?.id
                 Surface(
                     shape = MaterialTheme.shapes.large,

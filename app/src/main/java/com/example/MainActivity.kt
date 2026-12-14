@@ -127,13 +127,22 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching {
+            if (com.google.firebase.FirebaseApp.getApps(applicationContext).isEmpty()) {
+                com.google.firebase.FirebaseApp.initializeApp(applicationContext)
+            }
+        }
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
             val prefsRepo = remember(context) { NusaPreferencesRepository(context) }
             val topLevelPrefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = NusaPreferences())
-            val currentUser by remember { Firebase.auth.authStateFlow() }
-                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+            val firebaseAuth = remember {
+                runCatching { Firebase.auth }.getOrNull()
+            }
+            val currentUser by remember(firebaseAuth) {
+                firebaseAuth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null)
+            }.collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
 
             val effectiveLang = resolveEffectiveLanguage(topLevelPrefs.language)
             val nusaStrings = remember(effectiveLang) { nusaStringsFor(effectiveLang) }
@@ -181,8 +190,10 @@ private fun NusaNavRoot(
             initializer {
                 val roomDb = NusaRoomDatabase.getInstance(appContext)
                 val firestoreRepo = if (uid.isNotBlank()) {
-                    val databaseId = appContext.getString(R.string.firestore_database_id)
-                    NusaFirestoreRepository(FirebaseFirestore.getInstance(databaseId))
+                    runCatching {
+                        val databaseId = appContext.getString(R.string.firestore_database_id)
+                        NusaFirestoreRepository(FirebaseFirestore.getInstance(databaseId))
+                    }.getOrNull()
                 } else {
                     null
                 }
@@ -226,22 +237,30 @@ private fun NusaNavRoot(
     var ttsReady by remember { mutableStateOf(false) }
 
     DisposableEffect(appContext) {
-        lateinit var engine: TextToSpeech
-        engine = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val targetLocale = Locale.forLanguageTag(effectiveLang.bcp47Tag)
-                val res = engine.setLanguage(targetLocale)
-                val supported = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
-                if (!supported) {
-                    engine.language = Locale.getDefault()
+        var isTtsDisposed = false
+        var engine: TextToSpeech? = null
+        engine = runCatching {
+            TextToSpeech(appContext) { status ->
+                if (!isTtsDisposed && status == TextToSpeech.SUCCESS) {
+                    runCatching {
+                        val targetLocale = Locale.forLanguageTag(effectiveLang.bcp47Tag)
+                        val res = engine?.setLanguage(targetLocale)
+                        val supported = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+                        if (!supported) {
+                            engine?.language = Locale.getDefault()
+                        }
+                        ttsReady = true
+                    }
                 }
-                ttsReady = true
             }
-        }
+        }.getOrNull()
         ttsEngine = engine
         onDispose {
-            engine.stop()
-            engine.shutdown()
+            isTtsDisposed = true
+            runCatching {
+                engine?.stop()
+                engine?.shutdown()
+            }
             ttsEngine = null
             ttsReady = false
         }
@@ -250,16 +269,20 @@ private fun NusaNavRoot(
     LaunchedEffect(ttsEngine, ttsReady, effectiveLang) {
         val engine = ttsEngine ?: return@LaunchedEffect
         if (ttsReady) {
-            val res = engine.setLanguage(Locale.forLanguageTag(effectiveLang.bcp47Tag))
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.language = Locale.getDefault()
+            runCatching {
+                val res = engine.setLanguage(Locale.forLanguageTag(effectiveLang.bcp47Tag))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.language = Locale.getDefault()
+                }
             }
         }
     }
 
     LaunchedEffect(uiState.voiceNonce) {
         if (uiState.voiceNonce > 0 && preferences.voiceGuidanceEnabled && ttsReady && uiState.voiceText.isNotBlank()) {
-            ttsEngine?.speak(uiState.voiceText, TextToSpeech.QUEUE_FLUSH, null, "nusanav_tts_${uiState.voiceNonce}")
+            runCatching {
+                ttsEngine?.speak(uiState.voiceText, TextToSpeech.QUEUE_FLUSH, null, "nusanav_tts_${uiState.voiceNonce}")
+            }
         }
     }
 
@@ -281,19 +304,23 @@ private fun NusaNavRoot(
                     )
                 }
             }
-            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
-                if (loc != null) {
-                    viewModel.onGpsLocationUpdated(
-                        location = GeoPoint(loc.latitude, loc.longitude),
-                        centerCamera = true,
-                        speedMps = if (loc.hasSpeed()) loc.speed else null,
-                        bearingDeg = if (loc.hasBearing()) loc.bearing else null,
-                    )
+            try {
+                fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        viewModel.onGpsLocationUpdated(
+                            location = GeoPoint(loc.latitude, loc.longitude),
+                            centerCamera = true,
+                            speedMps = if (loc.hasSpeed()) loc.speed else null,
+                            bearingDeg = if (loc.hasBearing()) loc.bearing else null,
+                        )
+                    }
                 }
+                fusedLocationClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {
             }
-            fusedLocationClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
             onDispose {
-                fusedLocationClient.removeLocationUpdates(callback)
+                runCatching { fusedLocationClient.removeLocationUpdates(callback) }
             }
         }
     }
@@ -473,17 +500,23 @@ private fun NusaNavRoot(
                                     if (known != null) {
                                         viewModel.recenterNavigationCamera()
                                     } else if (uiState.hasLocationPermission) {
-                                        fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
-                                            if (loc != null) {
-                                                viewModel.onGpsLocationUpdated(
-                                                    location = GeoPoint(loc.latitude, loc.longitude),
-                                                    centerCamera = true,
-                                                    speedMps = if (loc.hasSpeed()) loc.speed else null,
-                                                    bearingDeg = if (loc.hasBearing()) loc.bearing else null,
-                                                )
-                                            } else {
-                                                viewModel.setStatusMessage(strings.searchingGpsMsg)
+                                        try {
+                                            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                                                if (loc != null) {
+                                                    viewModel.onGpsLocationUpdated(
+                                                        location = GeoPoint(loc.latitude, loc.longitude),
+                                                        centerCamera = true,
+                                                        speedMps = if (loc.hasSpeed()) loc.speed else null,
+                                                        bearingDeg = if (loc.hasBearing()) loc.bearing else null,
+                                                    )
+                                                } else {
+                                                    viewModel.setStatusMessage(strings.searchingGpsMsg)
+                                                }
                                             }
+                                        } catch (_: SecurityException) {
+                                            viewModel.setStatusMessage(strings.searchingGpsMsg)
+                                        } catch (_: Exception) {
+                                            viewModel.setStatusMessage(strings.searchingGpsMsg)
                                         }
                                     }
                                 },
