@@ -97,6 +97,33 @@ data class SearchSuggestion(
     val distanceMeters: Double? = null,
 )
 
+enum class TransitModeType(val label: String, val badgeColorHex: String) {
+    WALK("Jalan Kaki", "#64748B"),
+    KRL("KRL Commuter Line", "#DC2626"),
+    MRT("MRT Jakarta", "#0284C7"),
+    LRT("LRT Jabodebek", "#D97706"),
+    TRANSJAKARTA("TransJakarta", "#1D4ED8"),
+    JAKLINGKO("JakLingko / Mikrotrans", "#0D9488"),
+    KERETA("Kereta Api", "#7C3AED"),
+}
+
+data class TransitLeg(
+    val mode: TransitModeType,
+    val lineName: String,
+    val lineCode: String,
+    val lineColorHex: String,
+    val directionHeadsign: String,
+    val fromStopName: String,
+    val toStopName: String,
+    val stopCount: Int,
+    val intermediateStops: List<String> = emptyList(),
+    val durationSeconds: Double,
+    val distanceMeters: Double,
+    val fareRupiah: Int,
+    val departureInfo: String = "Setiap 5–10 menit",
+    val points: List<GeoPoint> = emptyList(),
+)
+
 data class RouteStep(
     val instructionId: String,
     val roadName: String,
@@ -123,6 +150,8 @@ data class RouteOption(
     val hazardCountOnRoute: Int,
     val ecoRecommended: Boolean,
     val trafficSummary: TrafficLevel,
+    val transitLegs: List<TransitLeg> = emptyList(),
+    val totalFareRupiah: Int? = null,
 )
 
 data class PoiItem(
@@ -158,7 +187,7 @@ data class OfflineRegionSummary(
 
 data class NusaPreferences(
     val mapVisualMode: MapVisualMode = MapVisualMode.VECTOR,
-    val themePreference: NavThemePreference = NavThemePreference.OTOMATIS_MALAM,
+    val themePreference: NavThemePreference = NavThemePreference.TERANG,
     val voiceGuidanceEnabled: Boolean = true,
     val tilt3dEnabled: Boolean = true,
     val showTrafficOverlay: Boolean = true,

@@ -372,7 +372,8 @@ class NusaNavViewModel(
             val activeRoute = state.routes.getOrNull(state.selectedRouteIndex) ?: return
             val distOffRoute = NusaNetworkRepository.distancePointToPolylineMeters(location, activeRoute.points)
             val now = System.currentTimeMillis()
-            if (prefs.autoRerouteEnabled && distOffRoute > 45.0 && state.destination != null) {
+            val offRouteThresholdMeters = if (prefs.vehicleMode == VehicleMode.TRANSIT) 250.0 else 45.0
+            if (prefs.autoRerouteEnabled && distOffRoute > offRouteThresholdMeters && state.destination != null) {
                 val offStartedAt = offRouteSinceMs ?: now.also { offRouteSinceMs = it }
                 if ((now - offStartedAt) >= 3000L && (now - lastRerouteMs) > 8000L) {
                     lastRerouteMs = now
@@ -888,6 +889,11 @@ class NusaNavViewModel(
         routeCalcJob?.cancel()
         routeCalcJob = viewModelScope.launch {
             _uiState.update { it.copy(isCalculatingRoute = true, routeError = null) }
+            val originLabel = if (_uiState.value.userGpsLocation != null) {
+                if (lang == AppLanguage.ID) "Lokasi Anda" else "Your Location"
+            } else {
+                if (lang == AppLanguage.ID) "Titik Peta" else "Map Center"
+            }
             networkRepo.calculateRoutes(
                 origin = origin,
                 destination = destPoint,
@@ -898,6 +904,8 @@ class NusaNavViewModel(
                 avoidTolls = avoidTolls,
                 avoidFerries = avoidFerries,
                 language = lang,
+                originLabel = originLabel,
+                destinationLabel = dest.title.ifBlank { if (lang == AppLanguage.ID) "Tujuan" else "Destination" },
             ).onSuccess { routes ->
                 val firstStep = routes.firstOrNull()?.steps?.firstOrNull()
                 if (!keepNavigating) {

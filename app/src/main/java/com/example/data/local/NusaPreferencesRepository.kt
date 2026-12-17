@@ -55,7 +55,7 @@ class NusaPreferencesRepository(private val context: Context) {
         .map { prefs ->
         NusaPreferences(
             mapVisualMode = enumByName(prefs[Keys.MAP_MODE], MapVisualMode.VECTOR),
-            themePreference = enumByName(prefs[Keys.THEME_PREF], NavThemePreference.OTOMATIS_MALAM),
+            themePreference = enumByName(prefs[Keys.THEME_PREF], NavThemePreference.TERANG),
             voiceGuidanceEnabled = prefs[Keys.VOICE_GUIDANCE] ?: true,
             tilt3dEnabled = prefs[Keys.TILT_3D] ?: true,
             showTrafficOverlay = prefs[Keys.TRAFFIC_OVERLAY] ?: true,

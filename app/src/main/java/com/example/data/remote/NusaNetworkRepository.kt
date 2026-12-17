@@ -17,6 +17,7 @@ import com.example.data.RouteOption
 import com.example.data.RouteStep
 import com.example.data.SearchSuggestion
 import com.example.data.TrafficLevel
+import com.example.data.TransitModeType
 import com.example.data.VehicleMode
 import com.example.ui.i18n.resolveEffectiveLanguage
 import com.squareup.moshi.Json
@@ -757,6 +758,8 @@ class NusaNetworkRepository(
         avoidTolls: Boolean = false,
         avoidFerries: Boolean = false,
         language: AppLanguage = AppLanguage.ID,
+        originLabel: String = "Lokasi Anda",
+        destinationLabel: String = "Tujuan",
     ): Result<List<RouteOption>> {
         val effLang = resolveEffectiveLanguage(language)
         return try {
@@ -780,6 +783,16 @@ class NusaNetworkRepository(
                     }
                 }
                 else -> origin
+            }
+
+            if (vehicleMode == VehicleMode.TRANSIT) {
+                return calculateTransitRoutesInternal(
+                    effectiveOrigin = effectiveOrigin,
+                    destination = destination,
+                    originLabel = originLabel,
+                    destinationLabel = destinationLabel,
+                    language = effLang,
+                )
             }
 
             val coordParam = "${effectiveOrigin.longitude},${effectiveOrigin.latitude};${destination.longitude},${destination.latitude}"
@@ -1020,6 +1033,123 @@ class NusaNetworkRepository(
         }
     }
 
+    private suspend fun calculateTransitRoutesInternal(
+        effectiveOrigin: GeoPoint,
+        destination: GeoPoint,
+        originLabel: String,
+        destinationLabel: String,
+        language: AppLanguage,
+    ): Result<List<RouteOption>> = coroutineScope {
+        val originStopsDeferred = async(Dispatchers.IO) { fetchNearbyTransitStops(effectiveOrigin) }
+        val destStopsDeferred = async(Dispatchers.IO) { fetchNearbyTransitStops(destination) }
+        val midPoint = GeoPoint(
+            (effectiveOrigin.latitude + destination.latitude) / 2.0,
+            (effectiveOrigin.longitude + destination.longitude) / 2.0,
+        )
+        val aqiDeferred = async(Dispatchers.IO) { fetchAirQuality(midPoint) }
+
+        val originStops = originStopsDeferred.await()
+        val destStops = destStopsDeferred.await()
+        val (midAqi, midPm25) = aqiDeferred.await()
+
+        val rawOptions = NusaTransitPlanner.buildTransitRoutes(
+            origin = effectiveOrigin,
+            destination = destination,
+            originLabel = originLabel,
+            destinationLabel = destinationLabel,
+            nearbyOriginOsmStops = originStops,
+            nearbyDestOsmStops = destStops,
+            baseAqi = midAqi,
+            basePm25 = midPm25,
+            language = language,
+        )
+
+        // Refine road-based legs (Walk, TransJakarta, JakLingko) of the top option with real OSRM street geometry
+        val refinedOptions = rawOptions.mapIndexed { idx, opt ->
+            if (idx > 1) return@mapIndexed opt
+            val refinedLegs = opt.transitLegs.map { leg ->
+                if (leg.points.size >= 2 &&
+                    (leg.mode == TransitModeType.WALK ||
+                        leg.mode == TransitModeType.TRANSJAKARTA ||
+                        leg.mode == TransitModeType.JAKLINGKO)
+                ) {
+                    val startPt = leg.points.first()
+                    val endPt = leg.points.last()
+                    val straight = haversineMeters(startPt, endPt)
+                    if (straight in 60.0..28_000.0) {
+                        val profile = if (leg.mode == TransitModeType.WALK) "walking" else "driving"
+                        val coordStr = "${startPt.longitude},${startPt.latitude};${endPt.longitude},${endPt.latitude}"
+                        val roadPts = runCatching {
+                            withTimeoutOrNull(2800L) {
+                                osrmApi.route(
+                                    profile = profile,
+                                    coordinates = coordStr,
+                                    alternatives = false,
+                                    steps = false,
+                                ).routes.firstOrNull()?.geometry?.coordinates?.mapNotNull { pair ->
+                                    if (pair.size >= 2) GeoPoint(pair[1], pair[0]) else null
+                                }
+                            }
+                        }.getOrNull()
+                        if (!roadPts.isNullOrEmpty() && roadPts.size >= 2) {
+                            leg.copy(points = roadPts)
+                        } else {
+                            leg
+                        }
+                    } else {
+                        leg
+                    }
+                } else {
+                    leg
+                }
+            }
+            val combinedPoints = mutableListOf<GeoPoint>()
+            refinedLegs.forEach { leg ->
+                leg.points.forEach { pt ->
+                    if (combinedPoints.lastOrNull() != pt) combinedPoints.add(pt)
+                }
+            }
+            opt.copy(
+                transitLegs = refinedLegs,
+                points = combinedPoints.ifEmpty { opt.points },
+            )
+        }
+
+        Result.success(refinedOptions)
+    }
+
+    private suspend fun fetchNearbyTransitStops(center: GeoPoint): List<OsmTransitStop> {
+        return runCatching {
+            val ql = """
+                [out:json][timeout:6];
+                (
+                  node["railway"~"station|halt|subway_entrance"](around:2500,${center.latitude},${center.longitude});
+                  node["amenity"="bus_station"](around:2000,${center.latitude},${center.longitude});
+                  node["highway"="bus_stop"]["name"](around:1500,${center.latitude},${center.longitude});
+                );
+                out 12;
+            """.trimIndent()
+            val response = withTimeoutOrNull(3500L) {
+                overpassApi.queryPois(ql)
+            } ?: return@runCatching emptyList()
+
+            response.elements.mapNotNull { el ->
+                val tags = el.tags ?: return@mapNotNull null
+                val name = tags["name"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val lat = el.lat ?: el.center?.lat ?: return@mapNotNull null
+                val lon = el.lon ?: el.center?.lon ?: return@mapNotNull null
+                val kind = when {
+                    tags["station"] == "subway" || name.contains("MRT", ignoreCase = true) -> TransitModeType.MRT
+                    tags["station"] == "light_rail" || name.contains("LRT", ignoreCase = true) -> TransitModeType.LRT
+                    tags["railway"] != null -> TransitModeType.KRL
+                    name.contains("JakLingko", ignoreCase = true) || name.contains("Mikrotrans", ignoreCase = true) -> TransitModeType.JAKLINGKO
+                    else -> TransitModeType.TRANSJAKARTA
+                }
+                OsmTransitStop(name = name, point = GeoPoint(lat, lon), kind = kind)
+            }.sortedBy { haversineMeters(center, it.point) }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchNearbyPois(center: GeoPoint, categoryFilter: String?): Result<List<PoiItem>> {
         return try {
             val amenityExpr = when (categoryFilter) {
@@ -1081,8 +1211,9 @@ class NusaNetworkRepository(
                 (
                   node["name"](around:$radiusMeters,$lat,$lon);
                   way["name"](around:$radiusMeters,$lat,$lon);
+                  relation["name"](around:$radiusMeters,$lat,$lon);
                 );
-                out center 120;
+                out center 200;
             """.trimIndent()
             val response = withTimeoutOrNull(25_000L) {
                 overpassApi.queryPois(ql)
@@ -1101,13 +1232,14 @@ class NusaNetworkRepository(
                 val leisure = tags["leisure"].orEmpty()
                 val healthcare = tags["healthcare"].orEmpty()
                 val sport = tags["sport"].orEmpty()
+                val natural = tags["natural"].orEmpty()
 
                 val category = when {
-                    amenity in listOf("restaurant", "cafe", "fast_food", "pub", "bar", "coffee") || shop == "coffee" -> com.example.data.PoiCategory.FOOD_DRINK
-                    shop.isNotBlank() || amenity in listOf("supermarket", "convenience", "marketplace", "mall") -> com.example.data.PoiCategory.SHOPPING
-                    amenity in listOf("hospital", "clinic", "doctors", "pharmacy") || healthcare.isNotBlank() -> com.example.data.PoiCategory.HEALTH
-                    tourism.isNotBlank() || amenity in listOf("hotel", "motel", "cinema", "theatre", "arts_centre") -> com.example.data.PoiCategory.LODGING_ENTERTAINMENT
-                    leisure in listOf("park", "pitch", "sports_centre", "stadium", "nature_reserve") || sport.isNotBlank() -> com.example.data.PoiCategory.PARK_SPORT
+                    amenity in listOf("restaurant", "cafe", "fast_food", "pub", "bar", "coffee", "ice_cream", "food_court", "beverage") || shop in listOf("bakery", "confectionery", "coffee") -> com.example.data.PoiCategory.FOOD_DRINK
+                    shop.isNotBlank() || amenity in listOf("supermarket", "convenience", "marketplace", "mall", "department_store", "clothes", "electronics", "hardware") -> com.example.data.PoiCategory.SHOPPING
+                    amenity in listOf("hospital", "clinic", "doctors", "pharmacy", "dentist", "veterinary") || healthcare.isNotBlank() -> com.example.data.PoiCategory.HEALTH
+                    tourism.isNotBlank() || amenity in listOf("hotel", "motel", "hostel", "guest_house", "cinema", "theatre", "arts_centre", "attraction", "museum", "theme_park", "viewpoint") -> com.example.data.PoiCategory.LODGING_ENTERTAINMENT
+                    leisure in listOf("park", "pitch", "sports_centre", "stadium", "nature_reserve", "water_park", "golf_course", "garden", "resort") || sport.isNotBlank() || natural in listOf("wood", "water", "beach") -> com.example.data.PoiCategory.PARK_SPORT
                     else -> com.example.data.PoiCategory.EDUCATION_CIVIC
                 }
 
@@ -1130,7 +1262,7 @@ class NusaNetworkRepository(
 
             val deduped = deduplicatePoiLandmarks(landmarks, centerPt)
                 .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
-                .take(120)
+                .take(180)
 
             Result.success(deduped)
         } catch (e: Exception) {

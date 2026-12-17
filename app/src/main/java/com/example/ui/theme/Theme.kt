@@ -112,7 +112,7 @@ fun isNightDrivingHour(): Boolean {
 
 @Composable
 fun NusaNavTheme(
-    themePreference: NavThemePreference = NavThemePreference.OTOMATIS_MALAM,
+    themePreference: NavThemePreference = NavThemePreference.TERANG,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()

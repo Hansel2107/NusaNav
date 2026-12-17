@@ -82,6 +82,7 @@ import com.example.ui.i18n.nusaStringsFor
 import com.example.ui.i18n.resolveEffectiveLanguage
 import com.example.ui.screens.ArIndoorScreen
 import com.example.ui.screens.CommunityScreen
+import com.example.ui.screens.DeveloperInfoScreen
 import com.example.ui.screens.DirectoryScreen
 import com.example.ui.screens.MapExplorerScreen
 import com.example.ui.screens.SettingsScreen
@@ -107,6 +108,7 @@ object NusaRoutes {
     const val AR_INDOOR = "ar_indoor"
     const val KOMUNITAS = "komunitas"
     const val PENGATURAN = "pengaturan"
+    const val INFO_DEVELOPER = "info_developer"
 }
 
 private data class NusaNavDestination(
@@ -388,7 +390,8 @@ private fun NusaNavRoot(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                val isSubScreen = currentDestination?.route == NusaRoutes.INFO_DEVELOPER
+                if (!useNavRail && !isSubScreen) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
@@ -609,6 +612,13 @@ private fun NusaNavRoot(
                                 onSelectDistanceUnit = viewModel::setDistanceUnit,
                                 onOpenMapOfflineTab = { navigateTo(NusaRoutes.PETA) },
                                 onResetDefaults = viewModel::resetAllPreferences,
+                                onOpenDeveloperInfo = { navController.navigate(NusaRoutes.INFO_DEVELOPER) },
+                            )
+                        }
+
+                        composable(NusaRoutes.INFO_DEVELOPER) {
+                            DeveloperInfoScreen(
+                                onBack = { navController.popBackStack() },
                             )
                         }
                     }

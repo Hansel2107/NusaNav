@@ -9,11 +9,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,17 +35,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AirportShuttle
+import androidx.compose.material.icons.filled.Atm
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.DirectionsRailway
+import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.History
@@ -61,6 +73,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Straight
+import androidx.compose.material.icons.filled.Tram
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
 import androidx.compose.material.icons.filled.TurnSharpLeft
@@ -69,8 +82,6 @@ import androidx.compose.material.icons.filled.TurnSlightLeft
 import androidx.compose.material.icons.filled.TurnSlightRight
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.UTurnLeft
-import androidx.compose.material.icons.filled.Atm
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -130,6 +141,8 @@ import com.example.data.RoadWidthFilter
 import com.example.data.RouteOption
 import com.example.data.SearchSuggestion
 import com.example.data.TrafficLevel
+import com.example.data.TransitLeg
+import com.example.data.TransitModeType
 import com.example.data.VehicleMode
 import com.example.ui.NusaNavUiState
 import com.example.ui.UiState
@@ -1096,11 +1109,17 @@ private fun ActiveTurnByTurnBanner(
     onStop: () -> Unit,
 ) {
     val step = route.steps.getOrNull(stepIndex)
+    val transitLeg = route.transitLegs.getOrNull(stepIndex)
     val s = LocalNusaStrings.current
-    val arrowIcon = maneuverIcon(
-        type = step?.maneuverType.orEmpty(),
-        modifier = step?.maneuverModifier.orEmpty(),
-    )
+    val arrowIcon = if (transitLeg != null) {
+        transitModeIcon(transitLeg.mode)
+    } else {
+        maneuverIcon(
+            type = step?.maneuverType.orEmpty(),
+            modifier = step?.maneuverModifier.orEmpty(),
+        )
+    }
+    val badgeColor = transitLeg?.let { parseColorHexSafe(it.lineColorHex) } ?: Color(0xFF10B981)
     Surface(
         shape = MaterialTheme.shapes.large,
         color = Color(0xFF0A2A3B),
@@ -1126,7 +1145,7 @@ private fun ActiveTurnByTurnBanner(
                 ) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = Color(0xFF10B981),
+                        color = badgeColor,
                         modifier = Modifier.size(50.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1138,13 +1157,32 @@ private fun ActiveTurnByTurnBanner(
                             )
                         }
                     }
-                    Column {
-                        Text(
-                            text = formatDistanceMeters(distanceToNextMeters, distanceUnit),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color(0xFF6EE7B7),
-                            fontWeight = FontWeight.Bold,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatDistanceMeters(distanceToNextMeters, distanceUnit),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color(0xFF6EE7B7),
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (transitLeg != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = badgeColor,
+                                ) {
+                                    Text(
+                                        text = transitLeg.lineCode,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = step?.instructionId ?: s.followActiveRouteFallback,
                             style = MaterialTheme.typography.titleSmall,
@@ -1152,9 +1190,14 @@ private fun ActiveTurnByTurnBanner(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!step?.roadName.isNullOrBlank()) {
+                        val subInfo = if (transitLeg != null && transitLeg.mode != TransitModeType.WALK) {
+                            "${transitLeg.fromStopName} → ${transitLeg.toStopName} · ${transitLeg.departureInfo}"
+                        } else {
+                            step?.roadName.orEmpty()
+                        }
+                        if (subInfo.isNotBlank()) {
                             Text(
-                                text = step?.roadName.orEmpty(),
+                                text = subInfo,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFBAE6FD),
                                 maxLines = 1,
@@ -1377,6 +1420,7 @@ private fun ReverseGeocodeCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoutePlannerSheetCard(
     uiState: NusaNavUiState,
@@ -1390,6 +1434,10 @@ private fun RoutePlannerSheetCard(
 ) {
     val colors = LocalNusaNavColors.current
     val s = LocalNusaStrings.current
+    val isTransitMode = preferences.vehicleMode == VehicleMode.TRANSIT
+    val selectedRoute = uiState.routes.getOrNull(uiState.selectedRouteIndex)
+    var showTransitDetails by remember(selectedRoute?.id) { mutableStateOf(true) }
+
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
@@ -1445,16 +1493,18 @@ private fun RoutePlannerSheetCard(
                         onClick = { onSetVehicleMode(mode) },
                         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(s.vehicleLabel(mode)) },
+                        modifier = Modifier.testTag("vehicle_mode_${mode.name.lowercase()}"),
                     )
                 }
             }
 
-            // Eco/Health AQI & Micro Road Width Filter
+            // Eco/Health AQI & Micro Road Width Filter (or Transit network badge in Transit mode)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilterChip(
                     selected = preferences.ecoRoutingEnabled,
@@ -1462,12 +1512,26 @@ private fun RoutePlannerSheetCard(
                     leadingIcon = { Icon(Icons.Filled.Eco, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text(s.ecoAqiChip) },
                 )
-                RoadWidthFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = preferences.roadWidthFilter == filter,
-                        onClick = { onSetRoadWidthFilter(filter) },
-                        label = { Text(s.widthFilterLabel(filter)) },
-                    )
+                if (isTransitMode) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    ) {
+                        Text(
+                            text = "KRL · MRT · LRT · TransJakarta · JakLingko · KA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                } else {
+                    RoadWidthFilter.entries.forEach { filter ->
+                        FilterChip(
+                            selected = preferences.roadWidthFilter == filter,
+                            onClick = { onSetRoadWidthFilter(filter) },
+                            label = { Text(s.widthFilterLabel(filter)) },
+                        )
+                    }
                 }
             }
 
@@ -1500,6 +1564,7 @@ private fun RoutePlannerSheetCard(
                             TrafficLevel.PADAT_MERAYAP -> colors.trafficModerate
                             TrafficLevel.MACET -> colors.trafficHeavy
                         }
+                        val hasTransitLegs = route.transitLegs.isNotEmpty()
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1508,34 +1573,137 @@ private fun RoutePlannerSheetCard(
                                 if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             ),
                             modifier = Modifier
-                                .width(230.dp)
+                                .width(if (hasTransitLegs) 272.dp else 230.dp)
                                 .clip(MaterialTheme.shapes.medium)
-                                .clickable { onSelectRouteIndex(idx) },
+                                .clickable { onSelectRouteIndex(idx) }
+                                .testTag("route_option_card_$idx"),
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    text = route.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = route.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (route.totalFareRupiah != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        ) {
+                                            Text(
+                                                text = formatRupiah(route.totalFareRupiah),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (hasTransitLegs) {
+                                    // Google Maps-style multi-modal leg pill chain
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        route.transitLegs.forEachIndexed { legIdx, leg ->
+                                            if (legIdx > 0) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .align(Alignment.CenterVertically),
+                                                )
+                                            }
+                                            if (leg.mode == TransitModeType.WALK) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                    Text(
+                                                        text = formatShortMinutes(leg.durationSeconds),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            } else {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = parseColorHexSafe(leg.lineColorHex),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = transitModeIcon(leg.mode),
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp),
+                                                        )
+                                                        Text(
+                                                            text = leg.lineCode,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color.White,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Text(
                                     text = "$etaText · ${formatDistanceMeters(route.distanceMeters, preferences.distanceUnit)}",
                                     style = MaterialTheme.typography.titleSmall,
                                 )
+                                val firstVehicleLeg = route.transitLegs.firstOrNull { it.mode != TransitModeType.WALK }
                                 Text(
-                                    text = s.etaArrivalFmt.format(arrivalClock),
+                                    text = if (firstVehicleLeg != null) {
+                                        "${s.etaArrivalFmt.format(arrivalClock)} · ${firstVehicleLeg.departureInfo}"
+                                    } else {
+                                        s.etaArrivalFmt.format(arrivalClock)
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = s.trafficLabel(route.trafficSummary),
+                                        text = if (hasTransitLegs) {
+                                            val transfers = (route.transitLegs.count { it.mode != TransitModeType.WALK } - 1).coerceAtLeast(0)
+                                            if (transfers == 0) "Langsung" else "$transfers× transit"
+                                        } else {
+                                            s.trafficLabel(route.trafficSummary)
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = trafficColor,
+                                        color = if (hasTransitLegs) MaterialTheme.colorScheme.primary else trafficColor,
+                                        fontWeight = if (hasTransitLegs) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                     if (route.aqiValue != null) {
                                         val aqiColor = when {
@@ -1563,6 +1731,68 @@ private fun RoutePlannerSheetCard(
                     }
                 }
 
+                // Detailed Google Maps-style Transit Itinerary Timeline
+                if (selectedRoute != null && selectedRoute.transitLegs.isNotEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("transit_itinerary_panel"),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { showTransitDetails = !showTransitDetails }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("toggle_transit_itinerary_button"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Detail Jalur Transit (${selectedRoute.transitLegs.size} tahap · ${formatRupiah(selectedRoute.totalFareRupiah ?: 0)})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = if (showTransitDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (showTransitDetails) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 210.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    selectedRoute.transitLegs.forEachIndexed { legIdx, leg ->
+                                        TransitLegTimelineRow(
+                                            leg = leg,
+                                            legIndex = legIdx,
+                                            distanceUnit = preferences.distanceUnit,
+                                        )
+                                        if (legIdx < selectedRoute.transitLegs.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Button(
                     onClick = onStartNavigation,
                     shape = MaterialTheme.shapes.medium,
@@ -1577,6 +1807,242 @@ private fun RoutePlannerSheetCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TransitLegTimelineRow(
+    leg: TransitLeg,
+    legIndex: Int,
+    distanceUnit: DistanceUnit,
+) {
+    var expandedStops by remember(legIndex, leg.fromStopName, leg.toStopName) { mutableStateOf(false) }
+    val legColor = parseColorHexSafe(leg.lineColorHex)
+
+    if (leg.mode == TransitModeType.WALK) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(24.dp)
+                    .padding(top = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Jalan kaki ke ${leg.toStopName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "${formatShortMinutes(leg.durationSeconds)} (${formatDistanceMeters(leg.distanceMeters, distanceUnit)}) · ${leg.departureInfo}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // Vertical colored transit track with boarding & alighting nodes
+            Column(
+                modifier = Modifier
+                    .width(24.dp)
+                    .padding(top = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(legColor),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(if (expandedStops) 76.dp else 44.dp)
+                        .background(legColor.copy(alpha = 0.85f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(legColor),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = legColor,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = transitModeIcon(leg.mode),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = leg.lineCode,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                        Text(
+                            text = leg.lineName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (leg.fareRupiah > 0) formatRupiah(leg.fareRupiah) else "Gratis",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Text(
+                    text = "Naik di ${leg.fromStopName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "${leg.directionHeadsign} · ${leg.departureInfo}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // Clickable stop count pill to reveal intermediate stops
+                if (leg.intermediateStops.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { expandedStops = !expandedStops }
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                            .testTag("transit_leg_stops_toggle_$legIndex"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (expandedStops) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = legColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "${leg.stopCount} pemberhentian (${formatShortMinutes(leg.durationSeconds)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = legColor,
+                        )
+                    }
+                    if (expandedStops) {
+                        Column(
+                            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            leg.intermediateStops.forEach { stopName ->
+                                Text(
+                                    text = "• $stopName",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "${leg.stopCount.coerceAtLeast(1)} pemberhentian · ${formatShortMinutes(leg.durationSeconds)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Text(
+                    text = "Turun di ${leg.toStopName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+private fun transitModeIcon(mode: TransitModeType): ImageVector {
+    return when (mode) {
+        TransitModeType.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
+        TransitModeType.KRL, TransitModeType.KERETA -> Icons.Filled.DirectionsRailway
+        TransitModeType.MRT -> Icons.Filled.DirectionsSubway
+        TransitModeType.LRT -> Icons.Filled.Tram
+        TransitModeType.TRANSJAKARTA -> Icons.Filled.DirectionsBus
+        TransitModeType.JAKLINGKO -> Icons.Filled.AirportShuttle
+    }
+}
+
+private fun parseColorHexSafe(hex: String): Color {
+    return runCatching {
+        Color(android.graphics.Color.parseColor(hex))
+    }.getOrElse { Color(0xFF1D4ED8) }
+}
+
+private fun formatRupiah(amount: Int): String {
+    if (amount <= 0) return "Gratis"
+    val formatted = "%,d".format(Locale("id", "ID"), amount).replace(',', '.')
+    return "Rp $formatted"
+}
+
+private fun formatShortMinutes(seconds: Double): String {
+    val mins = (seconds / 60.0).roundToInt().coerceAtLeast(1)
+    return if (mins >= 60) {
+        val h = mins / 60
+        val m = mins % 60
+        if (m == 0) "${h}j" else "${h}j ${m}m"
+    } else {
+        "${mins} mnt"
     }
 }
 

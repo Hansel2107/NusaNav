@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class ExampleRobolectricTest {
 
     @Test
@@ -322,6 +322,130 @@ class ExampleRobolectricTest {
         assertEquals("Binus", vm.uiState.value.searchQuery)
         vm.clearSearch()
         assertEquals("", vm.uiState.value.searchQuery)
+    }
+
+    @Test
+    fun `transit planner routes Monas to Binus Anggrek, Blok M, Alam Sutera, and Bandung with valid legs`() {
+        val monas = GeoPoint(-6.175392, 106.827153)
+        val binusAnggrek = GeoPoint(-6.201880, 106.781520)
+        val blokM = GeoPoint(-6.2443, 106.7982)
+        val binusAlamSutera = GeoPoint(-6.2235, 106.6491)
+        val bandung = GeoPoint(-6.9175, 107.6191)
+
+        // 1. Monas -> BINUS Anggrek
+        val angrekRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = binusAnggrek,
+            originLabel = "Monas",
+            destinationLabel = "BINUS Anggrek",
+            nearbyOriginOsmStops = emptyList(),
+            nearbyDestOsmStops = emptyList(),
+            baseAqi = 68,
+            basePm25 = 18.0,
+            language = AppLanguage.ID,
+        )
+        assertTrue(angrekRoutes.isNotEmpty())
+        angrekRoutes.forEach { route ->
+            assertTrue(route.transitLegs.isNotEmpty())
+            assertTrue(route.points.size >= 2)
+            assertNotNull(route.totalFareRupiah)
+            assertTrue(route.totalFareRupiah!! >= 0)
+            assertEquals(route.transitLegs.size, route.steps.size)
+            route.transitLegs.forEach { leg ->
+                assertTrue(leg.lineName.isNotBlank())
+                assertTrue(leg.fromStopName.isNotBlank())
+                assertTrue(leg.toStopName.isNotBlank())
+                assertTrue(leg.points.size >= 2)
+                assertTrue(leg.durationSeconds > 0.0)
+            }
+        }
+
+        // 2. Monas -> Blok M (expects MRT Jakarta or TransJakarta Koridor 1)
+        val blokMRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = blokM,
+            originLabel = "Monas",
+            destinationLabel = "Blok M",
+            nearbyOriginOsmStops = emptyList(),
+            nearbyDestOsmStops = emptyList(),
+            baseAqi = 55,
+            basePm25 = 14.0,
+            language = AppLanguage.ID,
+        )
+        assertTrue(blokMRoutes.isNotEmpty())
+        val usesMrtOrTj = blokMRoutes.any { opt ->
+            opt.transitLegs.any {
+                it.mode == com.example.data.TransitModeType.MRT ||
+                    it.mode == com.example.data.TransitModeType.TRANSJAKARTA
+            }
+        }
+        assertTrue("Expected MRT or TransJakarta for Monas -> Blok M", usesMrtOrTj)
+
+        // 3. Monas -> BINUS Alam Sutera (expects TJ S11 or KRL)
+        val alsutRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = binusAlamSutera,
+            originLabel = "Monas",
+            destinationLabel = "BINUS Alam Sutera",
+            nearbyOriginOsmStops = emptyList(),
+            nearbyDestOsmStops = emptyList(),
+            baseAqi = 60,
+            basePm25 = 16.0,
+            language = AppLanguage.ID,
+        )
+        assertTrue(alsutRoutes.isNotEmpty())
+        assertTrue(alsutRoutes.any { opt ->
+            opt.transitLegs.any {
+                it.mode == com.example.data.TransitModeType.TRANSJAKARTA ||
+                    it.mode == com.example.data.TransitModeType.KRL
+            }
+        })
+
+        // 4. Intercity Jakarta -> Bandung (expects Kereta Api / Whoosh)
+        val bandungRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = bandung,
+            originLabel = "Jakarta",
+            destinationLabel = "Bandung",
+            nearbyOriginOsmStops = emptyList(),
+            nearbyDestOsmStops = emptyList(),
+            baseAqi = 45,
+            basePm25 = 11.0,
+            language = AppLanguage.ID,
+        )
+        assertTrue(bandungRoutes.isNotEmpty())
+        assertTrue(bandungRoutes.any { opt ->
+            opt.transitLegs.any { it.mode == com.example.data.TransitModeType.KERETA }
+        })
+
+        // 5. Outside Jabodetabek regional OSM fallback (Yogyakarta)
+        val malioboro = GeoPoint(-7.7926, 110.3658)
+        val prambanan = GeoPoint(-7.7520, 110.4915)
+        val jogjaRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = malioboro,
+            destination = prambanan,
+            originLabel = "Malioboro",
+            destinationLabel = "Prambanan",
+            nearbyOriginOsmStops = listOf(
+                com.example.data.remote.OsmTransitStop(
+                    name = "Halte TransJogja Malioboro 1",
+                    point = GeoPoint(-7.7931, 110.3659),
+                    kind = com.example.data.TransitModeType.TRANSJAKARTA,
+                ),
+            ),
+            nearbyDestOsmStops = listOf(
+                com.example.data.remote.OsmTransitStop(
+                    name = "Halte TransJogja Prambanan",
+                    point = GeoPoint(-7.7540, 110.4900),
+                    kind = com.example.data.TransitModeType.TRANSJAKARTA,
+                ),
+            ),
+            baseAqi = 42,
+            basePm25 = 10.0,
+            language = AppLanguage.ID,
+        )
+        assertTrue(jogjaRoutes.isNotEmpty())
+        assertTrue(jogjaRoutes.first().transitLegs.any { it.fromStopName.contains("Malioboro") })
     }
 }
 

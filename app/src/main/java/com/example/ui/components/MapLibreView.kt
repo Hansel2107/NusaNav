@@ -178,6 +178,73 @@ object NusaMapStyles {
         }
 
         runCatching {
+            if (style.getSource("nusanav-transit-walk-source") == null) {
+                style.addSource(GeoJsonSource("nusanav-transit-walk-source", FeatureCollection.fromFeatures(emptyList())))
+                style.addLayer(
+                    LineLayer("nusanav-transit-walk-layer", "nusanav-transit-walk-source").withProperties(
+                        PropertyFactory.lineColor("#475569"),
+                        PropertyFactory.lineWidth(4.5f),
+                        PropertyFactory.lineDasharray(arrayOf(1.2f, 1.6f)),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+            }
+        }
+
+        runCatching {
+            if (style.getSource("nusanav-transit-legs-source") == null) {
+                style.addSource(GeoJsonSource("nusanav-transit-legs-source", FeatureCollection.fromFeatures(emptyList())))
+                style.addLayer(
+                    LineLayer("nusanav-transit-legs-casing", "nusanav-transit-legs-source").withProperties(
+                        PropertyFactory.lineColor("#FFFFFF"),
+                        PropertyFactory.lineWidth(10.5f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+                style.addLayer(
+                    LineLayer("nusanav-transit-legs-layer", "nusanav-transit-legs-source").withProperties(
+                        PropertyFactory.lineColor(Expression.get("color")),
+                        PropertyFactory.lineWidth(6.8f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+            }
+        }
+
+        runCatching {
+            if (style.getSource("nusanav-transit-stops-source") == null) {
+                style.addSource(GeoJsonSource("nusanav-transit-stops-source", FeatureCollection.fromFeatures(emptyList())))
+                style.addLayer(
+                    CircleLayer("nusanav-transit-stops-circle", "nusanav-transit-stops-source").withProperties(
+                        PropertyFactory.circleRadius(6.5f),
+                        PropertyFactory.circleColor("#FFFFFF"),
+                        PropertyFactory.circleStrokeColor(Expression.get("color")),
+                        PropertyFactory.circleStrokeWidth(3.0f),
+                    ),
+                )
+                runCatching {
+                    style.addLayer(
+                        SymbolLayer("nusanav-transit-stops-label", "nusanav-transit-stops-source").withProperties(
+                            PropertyFactory.textField(Expression.get("title")),
+                            PropertyFactory.textFont(styleFontStack),
+                            PropertyFactory.textSize(11.5f),
+                            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_LEFT),
+                            PropertyFactory.textOffset(arrayOf(1.1f, 0f)),
+                            PropertyFactory.textColor("#0F172A"),
+                            PropertyFactory.textHaloColor("#FFFFFF"),
+                            PropertyFactory.textHaloWidth(2.0f),
+                            PropertyFactory.textAllowOverlap(false),
+                            PropertyFactory.textOptional(true),
+                        ),
+                    )
+                }
+            }
+        }
+
+        runCatching {
             if (style.getSource("nusanav-hazards-source") == null) {
                 style.addSource(GeoJsonSource("nusanav-hazards-source", FeatureCollection.fromFeatures(emptyList())))
                 val hazardColorExpr = Expression.match(
@@ -848,15 +915,66 @@ fun NusaMapView(
 
         runCatching {
             val routeSource = style.getSourceAs<GeoJsonSource>("nusanav-route-source")
-            if (routeSource != null) {
-                if (activeRoute != null && activeRoute.points.size >= 2) {
-                    val linePts = activeRoute.points.map { Point.fromLngLat(it.longitude, it.latitude) }
-                    routeSource.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(linePts))))
-                    style.getLayerAs<LineLayer>("nusanav-route-layer")?.setProperties(
-                        PropertyFactory.lineColor("#2563EB"),
-                    )
-                } else {
-                    routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            val transitWalkSource = style.getSourceAs<GeoJsonSource>("nusanav-transit-walk-source")
+            val transitLegsSource = style.getSourceAs<GeoJsonSource>("nusanav-transit-legs-source")
+            val transitStopsSource = style.getSourceAs<GeoJsonSource>("nusanav-transit-stops-source")
+
+            if (activeRoute != null && activeRoute.transitLegs.isNotEmpty()) {
+                routeSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+
+                val walkFeatures = activeRoute.transitLegs
+                    .filter { it.mode == com.example.data.TransitModeType.WALK && it.points.size >= 2 }
+                    .map { leg ->
+                        val linePts = leg.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                        Feature.fromGeometry(LineString.fromLngLats(linePts))
+                    }
+                transitWalkSource?.setGeoJson(FeatureCollection.fromFeatures(walkFeatures))
+
+                val vehicleFeatures = activeRoute.transitLegs
+                    .filter { it.mode != com.example.data.TransitModeType.WALK && it.points.size >= 2 }
+                    .map { leg ->
+                        val linePts = leg.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                        Feature.fromGeometry(LineString.fromLngLats(linePts)).apply {
+                            addStringProperty("color", leg.lineColorHex)
+                            addStringProperty("lineCode", leg.lineCode)
+                        }
+                    }
+                transitLegsSource?.setGeoJson(FeatureCollection.fromFeatures(vehicleFeatures))
+
+                val stopFeatures = mutableListOf<Feature>()
+                activeRoute.transitLegs
+                    .filter { it.mode != com.example.data.TransitModeType.WALK && it.points.size >= 2 }
+                    .forEach { leg ->
+                        val firstPt = leg.points.first()
+                        val lastPt = leg.points.last()
+                        stopFeatures.add(
+                            Feature.fromGeometry(Point.fromLngLat(firstPt.longitude, firstPt.latitude)).apply {
+                                addStringProperty("title", leg.fromStopName.take(28))
+                                addStringProperty("color", leg.lineColorHex)
+                            },
+                        )
+                        stopFeatures.add(
+                            Feature.fromGeometry(Point.fromLngLat(lastPt.longitude, lastPt.latitude)).apply {
+                                addStringProperty("title", leg.toStopName.take(28))
+                                addStringProperty("color", leg.lineColorHex)
+                            },
+                        )
+                    }
+                transitStopsSource?.setGeoJson(FeatureCollection.fromFeatures(stopFeatures))
+            } else {
+                transitWalkSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                transitLegsSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                transitStopsSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                if (routeSource != null) {
+                    if (activeRoute != null && activeRoute.points.size >= 2) {
+                        val linePts = activeRoute.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                        routeSource.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(linePts))))
+                        style.getLayerAs<LineLayer>("nusanav-route-layer")?.setProperties(
+                            PropertyFactory.lineColor("#2563EB"),
+                        )
+                    } else {
+                        routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                    }
                 }
             }
         }
@@ -895,6 +1013,13 @@ fun NusaMapView(
         val isDarkLabel = autoDark || visualMode == MapVisualMode.DARK || visualMode == MapVisualMode.SATELLITE
         val labelTextColor = if (isDarkLabel) "#F8FAFC" else "#0F172A"
         val labelHaloColor = if (isDarkLabel) "#0F172A" else "#FFFFFF"
+
+        runCatching {
+            style.getLayerAs<SymbolLayer>("nusanav-transit-stops-label")?.setProperties(
+                PropertyFactory.textColor(labelTextColor),
+                PropertyFactory.textHaloColor(labelHaloColor),
+            )
+        }
 
         runCatching {
             val searchPinsSource = style.getSourceAs<GeoJsonSource>("nusanav-search-pins-source")
