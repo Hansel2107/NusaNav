@@ -287,6 +287,7 @@ fun MapExplorerScreen(
             vehicleMode = preferences.vehicleMode,
             destinationPin = destinationPin,
             poiLandmarks = uiState.poiLandmarks,
+            roadTrafficCorridors = uiState.roadTrafficCorridors,
             cameraCommand = uiState.cameraCommand,
             boundsFitCommand = uiState.boundsFitCommand,
             resetNorthNonce = resetNorthNonce,
@@ -715,8 +716,58 @@ fun MapExplorerScreen(
                             )
                         }
                     }
+                } else if (preferences.showTrafficOverlay) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSetTrafficOverlay(false) }
+                            .testTag("traffic_legend_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrafficLegendDot(color = Color(0xFF16A34A), label = s.trafficSmooth)
+                            TrafficLegendDot(color = Color(0xFFF59E0B), label = "Padat")
+                            TrafficLegendDot(color = Color(0xFFEF4444), label = s.trafficHeavy)
+                        }
+                    }
                 } else {
-                    Spacer(modifier = Modifier.width(1.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSetTrafficOverlay(true) }
+                            .testTag("traffic_legend_off_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.outline),
+                            )
+                            Text(
+                                text = "Info Macet Mati",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 // Floating Waze-style Quick Hazard Report Pill
@@ -1693,18 +1744,34 @@ private fun RoutePlannerSheetCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = if (hasTransitLegs) {
-                                            val transfers = (route.transitLegs.count { it.mode != TransitModeType.WALK } - 1).coerceAtLeast(0)
-                                            if (transfers == 0) "Langsung" else "$transfers× transit"
-                                        } else {
-                                            s.trafficLabel(route.trafficSummary)
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (hasTransitLegs) MaterialTheme.colorScheme.primary else trafficColor,
-                                        fontWeight = if (hasTransitLegs) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (hasTransitLegs) {
+                                        Text(
+                                            text = run {
+                                                val transfers = (route.transitLegs.count { it.mode != TransitModeType.WALK } - 1).coerceAtLeast(0)
+                                                if (transfers == 0) "Langsung" else "$transfers× transit"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(trafficColor),
+                                        )
+                                        Text(
+                                            text = s.trafficLabel(route.trafficSummary),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = trafficColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
                                     if (route.aqiValue != null) {
                                         val aqiColor = when {
                                             route.aqiValue <= 50 -> colors.aqiGood
@@ -1716,6 +1783,30 @@ private fun RoutePlannerSheetCard(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = aqiColor,
                                         )
+                                    }
+                                }
+                                if (!hasTransitLegs && route.trafficSegments.isNotEmpty() && preferences.showTrafficOverlay) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(3.dp)),
+                                        horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                    ) {
+                                        route.trafficSegments.forEach { seg ->
+                                            val segWeight = (seg.points.size - 1).coerceAtLeast(1).toFloat()
+                                            val segColor = when (seg.level) {
+                                                TrafficLevel.LANCAR -> Color(0xFF16A34A)
+                                                TrafficLevel.PADAT_MERAYAP -> Color(0xFFF59E0B)
+                                                TrafficLevel.MACET -> Color(0xFFEF4444)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(segWeight)
+                                                    .height(5.dp)
+                                                    .background(segColor),
+                                            )
+                                        }
                                     }
                                 }
                                 if (route.widthWarning != null) {
@@ -2121,3 +2212,25 @@ private fun formatDistanceMeters(meters: Double, unit: DistanceUnit): String {
         }
     }
 }
+
+@Composable
+private fun TrafficLegendDot(color: Color, label: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+

@@ -135,6 +135,11 @@ data class RouteStep(
     val longitude: Double,
 )
 
+data class RouteTrafficSegment(
+    val points: List<GeoPoint>,
+    val level: TrafficLevel,
+)
+
 data class RouteOption(
     val id: String,
     val label: String,
@@ -152,6 +157,7 @@ data class RouteOption(
     val trafficSummary: TrafficLevel,
     val transitLegs: List<TransitLeg> = emptyList(),
     val totalFareRupiah: Int? = null,
+    val trafficSegments: List<RouteTrafficSegment> = emptyList(),
 )
 
 data class PoiItem(

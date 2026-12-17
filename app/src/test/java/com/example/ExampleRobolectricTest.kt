@@ -447,5 +447,74 @@ class ExampleRobolectricTest {
         assertTrue(jogjaRoutes.isNotEmpty())
         assertTrue(jogjaRoutes.first().transitLegs.any { it.fromStopName.contains("Malioboro") })
     }
+
+    @Test
+    fun `every JakLingko leg includes explicit route number and road segments classify traffic colors`() {
+        val monas = GeoPoint(-6.175392, 106.827153)
+        val alamSutera = GeoPoint(-6.2235, 106.6491)
+        val bandung = GeoPoint(-6.9175, 107.6191)
+
+        val allRoutes = com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = alamSutera,
+            originLabel = "Monas",
+            destinationLabel = "Alam Sutera",
+            language = AppLanguage.ID,
+        ) + com.example.data.remote.NusaTransitPlanner.buildTransitRoutes(
+            origin = monas,
+            destination = bandung,
+            originLabel = "Jakarta",
+            destinationLabel = "Bandung",
+            language = AppLanguage.ID,
+        )
+
+        val jakLegs = allRoutes.flatMap { it.transitLegs }
+            .filter { it.mode == com.example.data.TransitModeType.JAKLINGKO }
+        assertTrue("Expected at least one JakLingko leg", jakLegs.isNotEmpty())
+        val numberedJakRegex = Regex("""^JAK\s+\d+[A-Z]?$""")
+        jakLegs.forEach { leg ->
+            assertTrue(
+                "Expected numbered JAK code like 'JAK 56', got '${leg.lineCode}'",
+                numberedJakRegex.matches(leg.lineCode),
+            )
+        }
+
+        // Verify road traffic segments detect MACET near hazards and LANCAR on fast open road
+        val roadPoints = (0..15).map { idx ->
+            GeoPoint(-6.18 - idx * 0.002, 106.82 + idx * 0.002)
+        }
+        val fastStep = com.example.data.remote.OsrmStep(
+            distance = 5000.0,
+            duration = 360.0, // 50 km/h
+            maneuver = com.example.data.remote.OsrmManeuver(location = listOf(106.82, -6.18)),
+        )
+        val hazardMid = com.example.data.RoadHazardDoc(
+            id = "hz_1",
+            userId = "u1",
+            hazardType = com.example.data.HazardType.MACET_PADAT.name,
+            title = "Macet Total",
+            latitude = roadPoints[10].latitude,
+            longitude = roadPoints[10].longitude,
+            severity = 3L,
+            status = "ACTIVE",
+        )
+        val segments = NusaNetworkRepository.buildRouteTrafficSegments(
+            geoPoints = roadPoints,
+            rawSteps = listOf(fastStep),
+            activeHazards = listOf(hazardMid),
+            vehicleMode = com.example.data.VehicleMode.MOBIL,
+            localHour24 = 12,
+        )
+        assertTrue(segments.isNotEmpty())
+        assertTrue(
+            "Expected LANCAR segment on fast stretch",
+            segments.any { it.level == com.example.data.TrafficLevel.LANCAR },
+        )
+        assertTrue(
+            "Expected MACET segment near hazard",
+            segments.any { it.level == com.example.data.TrafficLevel.MACET },
+        )
+    }
 }
+
 

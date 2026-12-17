@@ -14,6 +14,7 @@ data class OsmTransitStop(
     val name: String,
     val point: GeoPoint,
     val kind: TransitModeType,
+    val routeRef: String? = null,
 )
 
 private data class TransitNode(
@@ -316,7 +317,83 @@ object NusaTransitPlanner {
                 TransitNode("jak_kota", "Museum Fatahillah / Kota", GeoPoint(-6.1376, 106.8146), TransitModeType.JAKLINGKO),
             ),
         ),
+        TransitLineDef(
+            id = "JAK_31",
+            mode = TransitModeType.JAKLINGKO,
+            lineName = "JakLingko JAK-31 (Blok M – Pondok Labu)",
+            lineCode = "JAK 31",
+            colorHex = "#0D9488",
+            avgSpeedMs = 5.4,
+            baseFareRupiah = 0,
+            departureInfo = "Setiap 5–9 menit",
+            stops = listOf(
+                TransitNode("jak_blok_m", "Terminal Blok M (Mikrotrans)", GeoPoint(-6.2435, 106.8012), TransitModeType.JAKLINGKO),
+                TransitNode("jak_cipete", "Cipete Raya / Antasari", GeoPoint(-6.2784, 106.7973), TransitModeType.JAKLINGKO),
+                TransitNode("jak_lebak_bulus", "Terminal Lebak Bulus (Mikrotrans)", GeoPoint(-6.2893, 106.7745), TransitModeType.JAKLINGKO),
+            ),
+        ),
+        TransitLineDef(
+            id = "JAK_43",
+            mode = TransitModeType.JAKLINGKO,
+            lineName = "JakLingko JAK-43 (Tongtek / Tebet – Cililitan)",
+            lineCode = "JAK 43",
+            colorHex = "#0D9488",
+            avgSpeedMs = 5.2,
+            baseFareRupiah = 0,
+            departureInfo = "Setiap 6–10 menit",
+            stops = listOf(
+                TransitNode("jak_tebet", "Stasiun Tebet (Mikrotrans)", GeoPoint(-6.2261, 106.8583), TransitModeType.JAKLINGKO),
+                TransitNode("jak_pancoran", "Simpang Pancoran", GeoPoint(-6.2421, 106.8371), TransitModeType.JAKLINGKO),
+                TransitNode("jak_cawang", "Cawang Sentral / Halim", GeoPoint(-6.2462, 106.8732), TransitModeType.JAKLINGKO),
+            ),
+        ),
     )
+
+    private data class JakLingkoCorridorSeed(
+        val code: String,
+        val title: String,
+        val anchors: List<GeoPoint>,
+    )
+
+    private val jakLingkoFeederCatalog = listOf(
+        JakLingkoCorridorSeed("JAK 08", "JakLingko JAK-08 (Roxy – Bendungan Hilir)", listOf(GeoPoint(-6.1669, 106.8020), GeoPoint(-6.1859, 106.8109), GeoPoint(-6.2150, 106.8180))),
+        JakLingkoCorridorSeed("JAK 10", "JakLingko JAK-10 (Tanah Abang – Kota via Monas)", listOf(GeoPoint(-6.1859, 106.8109), GeoPoint(-6.1763, 106.8229), GeoPoint(-6.1669, 106.8304), GeoPoint(-6.1376, 106.8146))),
+        JakLingkoCorridorSeed("JAK 11", "JakLingko JAK-11 (Tanah Abang – Kebayoran Lama)", listOf(GeoPoint(-6.1859, 106.8109), GeoPoint(-6.2073, 106.7975), GeoPoint(-6.2018, 106.7815), GeoPoint(-6.2371, 106.7824))),
+        JakLingkoCorridorSeed("JAK 12", "JakLingko JAK-12 (Tanah Abang – Pos Pengumben)", listOf(GeoPoint(-6.1859, 106.8109), GeoPoint(-6.2185, 106.7647))),
+        JakLingkoCorridorSeed("JAK 14", "JakLingko JAK-14 (Tanah Abang – Meruya)", listOf(GeoPoint(-6.1859, 106.8109), GeoPoint(-6.1897, 106.7977), GeoPoint(-6.1912, 106.7536))),
+        JakLingkoCorridorSeed("JAK 30", "JakLingko JAK-30 (Citraland Grogol – Meruya)", listOf(GeoPoint(-6.1666, 106.7902), GeoPoint(-6.1912, 106.7685))),
+        JakLingkoCorridorSeed("JAK 31", "JakLingko JAK-31 (Blok M – Pondok Labu)", listOf(GeoPoint(-6.2435, 106.8012), GeoPoint(-6.2784, 106.7973), GeoPoint(-6.2893, 106.7745))),
+        JakLingkoCorridorSeed("JAK 43", "JakLingko JAK-43 (Tongtek / Tebet – Cililitan)", listOf(GeoPoint(-6.2261, 106.8583), GeoPoint(-6.2421, 106.8371), GeoPoint(-6.2462, 106.8732))),
+        JakLingkoCorridorSeed("JAK 51", "JakLingko JAK-51 (Taman Kota – Budi Luhur)", listOf(GeoPoint(-6.1628, 106.7432), GeoPoint(-6.2185, 106.7647), GeoPoint(-6.2385, 106.7450))),
+        JakLingkoCorridorSeed("JAK 53", "JakLingko JAK-53 (Grogol – Pos Pengumben)", listOf(GeoPoint(-6.1666, 106.7902), GeoPoint(-6.2018, 106.7815), GeoPoint(-6.2185, 106.7647))),
+        JakLingkoCorridorSeed("JAK 56", "JakLingko JAK-56 (Grogol – Kemanggisan – Srengseng)", listOf(GeoPoint(-6.1666, 106.7902), GeoPoint(-6.2018, 106.7815), GeoPoint(-6.2088, 106.7764), GeoPoint(-6.2073, 106.7975))),
+        JakLingkoCorridorSeed("JAK 75", "JakLingko JAK-75 (Cililitan – Kampung Pulo)", listOf(GeoPoint(-6.2462, 106.8732), GeoPoint(-6.2454, 106.8858))),
+        JakLingkoCorridorSeed("JAK 85", "JakLingko JAK-85 (Bintara – Cipinang Indah)", listOf(GeoPoint(-6.2363, 106.9993), GeoPoint(-6.2528, 106.9906), GeoPoint(-6.2151, 106.8704))),
+        JakLingkoCorridorSeed("JAK 95", "JakLingko JAK-95 (Lebak Bulus – Pasar Minggu)", listOf(GeoPoint(-6.2893, 106.7745), GeoPoint(-6.2844, 106.8445))),
+    )
+
+    private fun matchNearestJakLingkoRoute(
+        fromPt: GeoPoint,
+        toPt: GeoPoint,
+        osmStop: OsmTransitStop?,
+    ): Pair<String, String> {
+        val rawRef = osmStop?.routeRef?.trim().orEmpty()
+        if (rawRef.isNotEmpty()) {
+            val jakMatch = Regex("""JAK[\s\-_]?(\d{1,3}[A-Z]?)""", RegexOption.IGNORE_CASE).find(rawRef)
+            if (jakMatch != null) {
+                val num = jakMatch.groupValues[1].uppercase()
+                val code = "JAK $num"
+                val known = jakLingkoFeederCatalog.firstOrNull { it.code.equals(code, ignoreCase = true) }
+                return code to (known?.title ?: "JakLingko JAK-$num (Mikrotrans)")
+            }
+        }
+        val best = jakLingkoFeederCatalog.minByOrNull { seed ->
+            val dFrom = seed.anchors.minOf { NusaNetworkRepository.haversineMeters(fromPt, it) }
+            val dTo = seed.anchors.minOf { NusaNetworkRepository.haversineMeters(toPt, it) }
+            dFrom + dTo
+        } ?: jakLingkoFeederCatalog.first()
+        return best.code to best.title
+    }
 
     private val allLines: List<TransitLineDef> = listOf(
         krlBogor,
@@ -644,6 +721,7 @@ object NusaTransitPlanner {
 
                     if (isOriginAccess) {
                         val pickupName = osmStop?.name ?: "Titik Jemput JakLingko"
+                        val (jakCode, jakTitle) = matchNearestJakLingkoRoute(feederPickupPt, endPt, osmStop)
                         legs.add(
                             TransitLeg(
                                 mode = TransitModeType.WALK,
@@ -664,8 +742,8 @@ object NusaTransitPlanner {
                         legs.add(
                             TransitLeg(
                                 mode = TransitModeType.JAKLINGKO,
-                                lineName = "JakLingko / Mikrotrans Feeder",
-                                lineCode = "JAK",
+                                lineName = jakTitle,
+                                lineCode = jakCode,
                                 lineColorHex = TransitModeType.JAKLINGKO.badgeColorHex,
                                 directionHeadsign = "Arah $toName",
                                 fromStopName = pickupName,
@@ -681,11 +759,12 @@ object NusaTransitPlanner {
                         )
                     } else {
                         val dropName = osmStop?.name ?: "Titik Turun JakLingko"
+                        val (jakCode, jakTitle) = matchNearestJakLingkoRoute(startPt, feederPickupPt, osmStop)
                         legs.add(
                             TransitLeg(
                                 mode = TransitModeType.JAKLINGKO,
-                                lineName = "JakLingko / Mikrotrans Feeder",
-                                lineCode = "JAK",
+                                lineName = jakTitle,
+                                lineCode = jakCode,
                                 lineColorHex = TransitModeType.JAKLINGKO.badgeColorHex,
                                 directionHeadsign = "Arah $toName",
                                 fromStopName = fromName,
@@ -896,10 +975,11 @@ object NusaTransitPlanner {
         val keretaDist = (straightMeters * 1.18).coerceAtLeast(45_000.0)
         val keretaSpeedMs = 24.5 // ~88 km/h KAI Eksekutif
 
+        val (intercityJakCode, intercityJakTitle) = matchNearestJakLingkoRoute(origin, gambir, null)
         val leg1Walk = TransitLeg(
             mode = TransitModeType.JAKLINGKO,
-            lineName = "JakLingko / Feeder ke Stasiun",
-            lineCode = "JAK",
+            lineName = intercityJakTitle,
+            lineCode = intercityJakCode,
             lineColorHex = TransitModeType.JAKLINGKO.badgeColorHex,
             directionHeadsign = "Menuju Stasiun Gambir",
             fromStopName = originLabel,
@@ -907,8 +987,8 @@ object NusaTransitPlanner {
             stopCount = 3,
             durationSeconds = (accessDist / 6.0).coerceIn(300.0, 2400.0),
             distanceMeters = accessDist,
-            fareRupiah = 3500,
-            departureInfo = "Setiap 5–10 menit",
+            fareRupiah = 0,
+            departureInfo = "Setiap 5–10 menit (Gratis JakLingko)",
             points = listOf(origin, gambir),
         )
         val leg2Kereta = TransitLeg(
@@ -1032,16 +1112,13 @@ object NusaTransitPlanner {
         val walk2Dist = NusaNetworkRepository.haversineMeters(alightPt, destination).coerceAtLeast(80.0)
 
         val transitMode = firstStop?.kind ?: if (straightMeters > 10_000.0) TransitModeType.KRL else TransitModeType.TRANSJAKARTA
-        val lineLabel = when (transitMode) {
-            TransitModeType.KRL, TransitModeType.KERETA -> "Kereta Komuter Lokal"
-            TransitModeType.TRANSJAKARTA -> "Bus Rapid Transit / Bus Kota"
-            else -> "Angkutan Umum / Feeder Lokal"
-        }
-        val lineCode = when (transitMode) {
-            TransitModeType.KRL -> "KRL"
-            TransitModeType.KERETA -> "KA"
-            TransitModeType.TRANSJAKARTA -> "BUS"
-            else -> "ANGKOT"
+        val firstRef = firstStop?.routeRef?.split(";", ",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        val (lineCode, lineLabel) = when (transitMode) {
+            TransitModeType.KRL -> (firstRef ?: "KRL") to "Kereta Komuter Lokal"
+            TransitModeType.KERETA -> (firstRef ?: "KA") to "Kereta Api Lokal"
+            TransitModeType.TRANSJAKARTA -> (firstRef ?: "BUS") to "Bus Rapid Transit / Bus Kota"
+            TransitModeType.JAKLINGKO -> matchNearestJakLingkoRoute(boardPt, alightPt, firstStop)
+            else -> (firstRef ?: "ANGKOT") to "Angkutan Umum / Feeder Lokal"
         }
 
         val legs = listOf(

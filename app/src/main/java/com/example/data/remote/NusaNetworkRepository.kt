@@ -15,6 +15,7 @@ import com.example.data.RoadHazardDoc
 import com.example.data.RoadWidthFilter
 import com.example.data.RouteOption
 import com.example.data.RouteStep
+import com.example.data.RouteTrafficSegment
 import com.example.data.SearchSuggestion
 import com.example.data.TrafficLevel
 import com.example.data.TransitModeType
@@ -38,6 +39,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -159,6 +161,7 @@ data class OverpassElement(
     val lat: Double? = null,
     val lon: Double? = null,
     val center: OverpassCenter? = null,
+    val geometry: List<OverpassCenter>? = null,
     val tags: Map<String, String>? = null,
 )
 
@@ -949,9 +952,18 @@ class NusaNetworkRepository(
                     else -> 44
                 }
 
+                val trafficSegments = buildRouteTrafficSegments(
+                    geoPoints = geoPoints,
+                    rawSteps = rawSteps,
+                    activeHazards = activeHazards,
+                    vehicleMode = vehicleMode,
+                )
+
+                val macetSegmentCount = trafficSegments.count { it.level == TrafficLevel.MACET }
+                val padatSegmentCount = trafficSegments.count { it.level == TrafficLevel.PADAT_MERAYAP }
                 val trafficSummary = when {
-                    hazardsOnRoute >= 2 -> TrafficLevel.MACET
-                    hazardsOnRoute == 1 -> TrafficLevel.PADAT_MERAYAP
+                    hazardsOnRoute >= 2 || macetSegmentCount >= 2 -> TrafficLevel.MACET
+                    hazardsOnRoute == 1 || macetSegmentCount == 1 || padatSegmentCount >= 2 -> TrafficLevel.PADAT_MERAYAP
                     vehicleMode != VehicleMode.JALAN_KAKI && adjustedSeconds > safeRawDuration * 1.95 -> TrafficLevel.PADAT_MERAYAP
                     else -> TrafficLevel.LANCAR
                 }
@@ -995,6 +1007,7 @@ class NusaNetworkRepository(
                         if (rIdx == idx) ecoScore else -1
                     } && ecoRouting,
                     trafficSummary = trafficSummary,
+                    trafficSegments = trafficSegments,
                 )
             }
 
@@ -1138,16 +1151,95 @@ class NusaNetworkRepository(
                 val name = tags["name"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val lat = el.lat ?: el.center?.lat ?: return@mapNotNull null
                 val lon = el.lon ?: el.center?.lon ?: return@mapNotNull null
+                val routeRef = tags["route_ref"] ?: tags["ref"]
                 val kind = when {
                     tags["station"] == "subway" || name.contains("MRT", ignoreCase = true) -> TransitModeType.MRT
                     tags["station"] == "light_rail" || name.contains("LRT", ignoreCase = true) -> TransitModeType.LRT
                     tags["railway"] != null -> TransitModeType.KRL
-                    name.contains("JakLingko", ignoreCase = true) || name.contains("Mikrotrans", ignoreCase = true) -> TransitModeType.JAKLINGKO
+                    name.contains("JakLingko", ignoreCase = true) ||
+                        name.contains("Mikrotrans", ignoreCase = true) ||
+                        routeRef?.contains("JAK", ignoreCase = true) == true -> TransitModeType.JAKLINGKO
                     else -> TransitModeType.TRANSJAKARTA
                 }
-                OsmTransitStop(name = name, point = GeoPoint(lat, lon), kind = kind)
+                OsmTransitStop(name = name, point = GeoPoint(lat, lon), kind = kind, routeRef = routeRef)
             }.sortedBy { haversineMeters(center, it.point) }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchNearbyRoadTrafficCorridors(
+        lat: Double,
+        lon: Double,
+        activeHazards: List<RoadHazardDoc>,
+        localHour24: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+    ): Result<List<RouteTrafficSegment>> {
+        return try {
+            val ql = """
+                [out:json][timeout:10];
+                way["highway"~"motorway|trunk|primary|secondary"](around:2800,$lat,$lon);
+                out geom 48;
+            """.trimIndent()
+            val response = withTimeoutOrNull(9500L) {
+                overpassApi.queryPois(ql)
+            }
+            val segments = mutableListOf<RouteTrafficSegment>()
+            val isPeakHour = localHour24 in 7..9 || localHour24 in 16..20
+
+            response?.elements.orEmpty().forEach { el ->
+                val geom = el.geometry ?: return@forEach
+                if (geom.size < 2) return@forEach
+                val pts = geom.map { GeoPoint(it.lat, it.lon) }
+                val highway = el.tags?.get("highway").orEmpty()
+                val roadName = el.tags?.get("name").orEmpty()
+                val midPt = pts[pts.size / 2]
+
+                val nearbyHazard = activeHazards.firstOrNull { hazard ->
+                    distancePointToPolylineMeters(GeoPoint(hazard.latitude, hazard.longitude), pts) <= 450.0
+                }
+                val level = when {
+                    nearbyHazard != null -> classifyHazardTrafficLevel(nearbyHazard)
+                    isPeakHour && (highway == "trunk" || highway == "primary") -> {
+                        val hash = kotlin.math.abs((el.id xor roadName.hashCode().toLong()).toInt()) % 10
+                        when {
+                            hash < 2 -> TrafficLevel.MACET
+                            hash < 6 -> TrafficLevel.PADAT_MERAYAP
+                            else -> TrafficLevel.LANCAR
+                        }
+                    }
+                    isPeakHour && highway == "secondary" -> {
+                        val hash = kotlin.math.abs(el.id.toInt()) % 10
+                        if (hash < 3) TrafficLevel.PADAT_MERAYAP else TrafficLevel.LANCAR
+                    }
+                    else -> {
+                        val hash = kotlin.math.abs(el.id.toInt()) % 12
+                        if (hash == 0 && (highway == "trunk" || highway == "primary")) {
+                            TrafficLevel.PADAT_MERAYAP
+                        } else {
+                            TrafficLevel.LANCAR
+                        }
+                    }
+                }
+                segments.add(RouteTrafficSegment(points = pts, level = level))
+            }
+
+            // Ensure nearby active hazards always render a traffic highlight even if Overpass didn't include that side street
+            val centerPt = GeoPoint(lat, lon)
+            activeHazards.forEach { hazard ->
+                val hPt = GeoPoint(hazard.latitude, hazard.longitude)
+                if (haversineMeters(centerPt, hPt) <= 6000.0) {
+                    val delta = 0.0014
+                    val fallbackPts = listOf(
+                        GeoPoint(hazard.latitude - delta, hazard.longitude - delta * 0.5),
+                        hPt,
+                        GeoPoint(hazard.latitude + delta, hazard.longitude + delta * 0.5),
+                    )
+                    segments.add(RouteTrafficSegment(points = fallbackPts, level = classifyHazardTrafficLevel(hazard)))
+                }
+            }
+
+            Result.success(segments)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun fetchNearbyPois(center: GeoPoint, categoryFilter: String?): Result<List<PoiItem>> {
@@ -1735,6 +1827,77 @@ class NusaNetworkRepository(
                     "$dir$onto"
                 }
             }
+        }
+
+        fun classifyHazardTrafficLevel(hazard: RoadHazardDoc): TrafficLevel {
+            return when {
+                hazard.hazardType == HazardType.MACET_PADAT.name ||
+                    hazard.hazardType == HazardType.KECELAKAAN.name ||
+                    hazard.hazardType == HazardType.BANJIR_ROB.name ||
+                    hazard.hazardType == HazardType.PENUTUPAN_RAZIA.name ||
+                    hazard.severity >= 3L -> TrafficLevel.MACET
+                else -> TrafficLevel.PADAT_MERAYAP
+            }
+        }
+
+        fun buildRouteTrafficSegments(
+            geoPoints: List<GeoPoint>,
+            rawSteps: List<OsrmStep>,
+            activeHazards: List<RoadHazardDoc>,
+            vehicleMode: VehicleMode,
+            localHour24: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        ): List<RouteTrafficSegment> {
+            if (geoPoints.size < 2 || vehicleMode == VehicleMode.JALAN_KAKI) return emptyList()
+
+            val targetChunkCount = (geoPoints.size / 6).coerceIn(4, 24)
+            val pointsPerChunk = (geoPoints.size / targetChunkCount).coerceAtLeast(2)
+            val isPeakHour = localHour24 in 7..9 || localHour24 in 16..20
+            val rawSegments = mutableListOf<RouteTrafficSegment>()
+
+            var idx = 0
+            while (idx < geoPoints.lastIndex) {
+                val endIdx = (idx + pointsPerChunk).coerceAtMost(geoPoints.lastIndex)
+                val chunkPts = geoPoints.subList(idx, endIdx + 1)
+                val midPt = chunkPts[chunkPts.size / 2]
+
+                val nearbyHazard = activeHazards.firstOrNull { hazard ->
+                    distancePointToPolylineMeters(GeoPoint(hazard.latitude, hazard.longitude), chunkPts) <= 420.0
+                }
+
+                // Approximate local road speed from nearest OSRM step
+                val nearestStep = rawSteps.minByOrNull { step ->
+                    val loc = step.maneuver?.location.orEmpty()
+                    if (loc.size >= 2) {
+                        haversineMeters(midPt, GeoPoint(loc[1], loc[0]))
+                    } else {
+                        Double.MAX_VALUE
+                    }
+                }
+                val osrmKmh = if (nearestStep != null && nearestStep.duration > 1.0 && nearestStep.distance > 10.0) {
+                    (nearestStep.distance / nearestStep.duration) * 3.6
+                } else {
+                    36.0
+                }
+                val effectiveKmh = if (isPeakHour) osrmKmh * 0.72 else osrmKmh * 0.92
+
+                val level = when {
+                    nearbyHazard != null -> classifyHazardTrafficLevel(nearbyHazard)
+                    effectiveKmh < 16.0 -> TrafficLevel.MACET
+                    effectiveKmh < 29.0 -> TrafficLevel.PADAT_MERAYAP
+                    else -> TrafficLevel.LANCAR
+                }
+
+                if (rawSegments.isNotEmpty() && rawSegments.last().level == level) {
+                    val prev = rawSegments.removeAt(rawSegments.lastIndex)
+                    val merged = prev.points + chunkPts.drop(1)
+                    rawSegments.add(RouteTrafficSegment(points = merged, level = level))
+                } else {
+                    rawSegments.add(RouteTrafficSegment(points = chunkPts, level = level))
+                }
+
+                idx = endIdx
+            }
+            return rawSegments
         }
     }
 }

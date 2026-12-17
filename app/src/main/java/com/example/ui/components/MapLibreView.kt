@@ -27,7 +27,9 @@ import com.example.data.HazardType
 import com.example.data.MapVisualMode
 import com.example.data.RoadHazardDoc
 import com.example.data.RouteOption
+import com.example.data.RouteTrafficSegment
 import com.example.data.SearchSuggestion
+import com.example.data.TrafficLevel
 import com.example.data.VehicleMode
 import com.example.ui.MapBoundsCommand
 import com.example.ui.MapCameraCommand
@@ -132,6 +134,21 @@ object NusaMapStyles {
         }.getOrNull() ?: arrayOf("Noto Sans Regular")
 
         runCatching {
+            if (style.getSource("nusanav-traffic-roads-source") == null) {
+                style.addSource(GeoJsonSource("nusanav-traffic-roads-source", FeatureCollection.fromFeatures(emptyList())))
+                style.addLayer(
+                    LineLayer("nusanav-traffic-roads-layer", "nusanav-traffic-roads-source").withProperties(
+                        PropertyFactory.lineColor(Expression.get("color")),
+                        PropertyFactory.lineWidth(3.8f),
+                        PropertyFactory.lineOpacity(0.86f),
+                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    ),
+                )
+            }
+        }
+
+        runCatching {
             if (style.getSource("nusanav-alt-routes-source") == null) {
                 style.addSource(GeoJsonSource("nusanav-alt-routes-source", FeatureCollection.fromFeatures(emptyList())))
                 style.addLayer(
@@ -160,16 +177,16 @@ object NusaMapStyles {
                 style.addSource(GeoJsonSource("nusanav-route-source", FeatureCollection.fromFeatures(emptyList())))
                 style.addLayer(
                     LineLayer("nusanav-route-casing", "nusanav-route-source").withProperties(
-                        PropertyFactory.lineColor("#1E3A8A"),
-                        PropertyFactory.lineWidth(10f),
+                        PropertyFactory.lineColor("#0F172A"),
+                        PropertyFactory.lineWidth(10.5f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                     ),
                 )
                 style.addLayer(
                     LineLayer("nusanav-route-layer", "nusanav-route-source").withProperties(
-                        PropertyFactory.lineColor("#2563EB"),
-                        PropertyFactory.lineWidth(6.5f),
+                        PropertyFactory.lineColor(Expression.get("color")),
+                        PropertyFactory.lineWidth(6.8f),
                         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                     ),
@@ -625,6 +642,7 @@ fun NusaMapView(
     vehicleMode: VehicleMode = VehicleMode.MOBIL,
     destinationPin: GeoPoint?,
     poiLandmarks: List<com.example.data.PoiLandmark> = emptyList(),
+    roadTrafficCorridors: List<RouteTrafficSegment> = emptyList(),
     cameraCommand: MapCameraCommand?,
     boundsFitCommand: MapBoundsCommand? = null,
     resetNorthNonce: Int = 0,
@@ -891,6 +909,7 @@ fun NusaMapView(
         vehicleMode,
         destinationPin,
         poiLandmarks,
+        roadTrafficCorridors,
         showTrafficOverlay,
         autoDark,
         visualMode,
@@ -898,6 +917,24 @@ fun NusaMapView(
         if (isMapDestroyed) return@LaunchedEffect
         val style = currentStyle ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
+
+        runCatching {
+            val trafficSource = style.getSourceAs<GeoJsonSource>("nusanav-traffic-roads-source")
+            if (trafficSource != null) {
+                val trafficFeatures = if (showTrafficOverlay) {
+                    roadTrafficCorridors.mapNotNull { seg ->
+                        if (seg.points.size < 2) return@mapNotNull null
+                        val linePts = seg.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                        Feature.fromGeometry(LineString.fromLngLats(linePts)).apply {
+                            addStringProperty("color", trafficLevelHex(seg.level))
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
+                trafficSource.setGeoJson(FeatureCollection.fromFeatures(trafficFeatures))
+            }
+        }
 
         runCatching {
             val altRouteSource = style.getSourceAs<GeoJsonSource>("nusanav-alt-routes-source")
@@ -967,11 +1004,23 @@ fun NusaMapView(
                 transitStopsSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
                 if (routeSource != null) {
                     if (activeRoute != null && activeRoute.points.size >= 2) {
-                        val linePts = activeRoute.points.map { Point.fromLngLat(it.longitude, it.latitude) }
-                        routeSource.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(linePts))))
-                        style.getLayerAs<LineLayer>("nusanav-route-layer")?.setProperties(
-                            PropertyFactory.lineColor("#2563EB"),
-                        )
+                        val segmentFeatures = if (showTrafficOverlay && activeRoute.trafficSegments.isNotEmpty()) {
+                            activeRoute.trafficSegments.mapNotNull { seg ->
+                                if (seg.points.size < 2) return@mapNotNull null
+                                val linePts = seg.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                                Feature.fromGeometry(LineString.fromLngLats(linePts)).apply {
+                                    addStringProperty("color", trafficLevelHex(seg.level))
+                                }
+                            }
+                        } else {
+                            val linePts = activeRoute.points.map { Point.fromLngLat(it.longitude, it.latitude) }
+                            listOf(
+                                Feature.fromGeometry(LineString.fromLngLats(linePts)).apply {
+                                    addStringProperty("color", "#2563EB")
+                                },
+                            )
+                        }
+                        routeSource.setGeoJson(FeatureCollection.fromFeatures(segmentFeatures))
                     } else {
                         routeSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
                     }
@@ -1188,3 +1237,12 @@ private fun rememberMapViewWithLifecycle(
     }
     return mapView
 }
+
+private fun trafficLevelHex(level: TrafficLevel): String {
+    return when (level) {
+        TrafficLevel.LANCAR -> "#16A34A"
+        TrafficLevel.PADAT_MERAYAP -> "#F59E0B"
+        TrafficLevel.MACET -> "#EF4444"
+    }
+}
+

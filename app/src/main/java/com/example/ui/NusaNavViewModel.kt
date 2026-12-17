@@ -19,6 +19,7 @@ import com.example.data.RoadHazardDoc
 import com.example.data.RoadScope
 import com.example.data.RoadWidthFilter
 import com.example.data.RouteOption
+import com.example.data.RouteTrafficSegment
 import com.example.data.SavedPlaceDoc
 import com.example.data.SearchSuggestion
 import com.example.data.VehicleMode
@@ -111,6 +112,7 @@ data class NusaNavUiState(
     val offlineDownloadName: String? = null,
     val poiLandmarks: List<PoiLandmark> = emptyList(),
     val isFetchingLandmarks: Boolean = false,
+    val roadTrafficCorridors: List<RouteTrafficSegment> = emptyList(),
     val statusMessage: String? = null,
 )
 
@@ -212,6 +214,8 @@ class NusaNavViewModel(
 
     private var landmarkLoadJob: Job? = null
     private var lastLandmarkCenter: GeoPoint? = null
+    private var trafficLoadJob: Job? = null
+    private var lastTrafficCenter: GeoPoint? = null
 
     init {
         viewModelScope.launch {
@@ -227,6 +231,7 @@ class NusaNavViewModel(
             }
         }
         loadNearbyPoiLandmarks(NusantaraPresets.defaultOrigin, force = true)
+        loadNearbyRoadTraffic(NusantaraPresets.defaultOrigin, force = true)
     }
 
     fun loadNearbyPoiLandmarks(center: GeoPoint, force: Boolean = false) {
@@ -245,6 +250,24 @@ class NusaNavViewModel(
                 }
                 .onFailure {
                     _uiState.update { it.copy(isFetchingLandmarks = false) }
+                }
+        }
+    }
+
+    fun loadNearbyRoadTraffic(center: GeoPoint, force: Boolean = false) {
+        if (!preferences.value.showTrafficOverlay) return
+        val last = lastTrafficCenter
+        if (!force && last != null && NusaNetworkRepository.haversineMeters(last, center) < 1400.0) {
+            return
+        }
+        trafficLoadJob?.cancel()
+        trafficLoadJob = viewModelScope.launch {
+            delay(1150L) // staggered slightly after POI Overpass query
+            lastTrafficCenter = center
+            val activeHazards = (hazardsState.value as? UiState.Success)?.data.orEmpty()
+            networkRepo.fetchNearbyRoadTrafficCorridors(center.latitude, center.longitude, activeHazards)
+                .onSuccess { corridors ->
+                    _uiState.update { it.copy(roadTrafficCorridors = corridors) }
                 }
         }
     }
@@ -284,6 +307,7 @@ class NusaNavViewModel(
         }
         if (!_uiState.value.isNavigating) {
             loadNearbyPoiLandmarks(center)
+            loadNearbyRoadTraffic(center)
         }
     }
 
@@ -327,6 +351,7 @@ class NusaNavViewModel(
         val wasNull = _uiState.value.userGpsLocation == null
         if (wasNull) {
             loadNearbyPoiLandmarks(location, force = true)
+            loadNearbyRoadTraffic(location, force = true)
         }
         _uiState.update { state ->
             val prevLoc = state.userGpsLocation
@@ -1069,7 +1094,13 @@ class NusaNavViewModel(
     }
 
     fun setTrafficOverlay(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setTrafficOverlay(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setTrafficOverlay(enabled)
+            if (enabled) {
+                val center = _uiState.value.userGpsLocation ?: _uiState.value.mapCenter
+                loadNearbyRoadTraffic(center, force = true)
+            }
+        }
     }
 
     fun setEcoRoutingEnabled(enabled: Boolean) {
